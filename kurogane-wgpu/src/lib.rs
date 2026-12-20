@@ -107,7 +107,8 @@ pub fn required_features(adapter: &wgpu::Adapter) -> wgpu::Features {
 }
 
 /// Returns the adapter of `instance` on the GPU `gpu` with the features of
-/// [`required_features`] or None when it shows none.
+/// [`required_features`] or None when it shows none. On Windows, a DX12
+/// adapter is preferred over a Vulkan one when both match.
 ///
 /// An instance leaves out a driver that claims no conformance unless its flags
 /// hold [`wgpu::InstanceFlags::ALLOW_UNDERLYING_NONCOMPLIANT_ADAPTER`].
@@ -116,13 +117,16 @@ pub async fn adapter(
     backends: wgpu::Backends,
     gpu: GpuAdapter,
 ) -> Option<wgpu::Adapter> {
-    instance
-        .enumerate_adapters(backends)
-        .await
-        .into_iter()
-        .find(|adapter| {
-            gpu_of(adapter, gpu) && adapter.features().contains(required_features(adapter))
-        })
+    let adapters = instance.enumerate_adapters(backends).await;
+    #[cfg(windows)]
+    let adapters = {
+        let mut adapters = adapters;
+        adapters.sort_by_key(|adapter| adapter.get_info().backend != wgpu::Backend::Dx12);
+        adapters
+    };
+    adapters.into_iter().find(|adapter| {
+        gpu_of(adapter, gpu) && adapter.features().contains(required_features(adapter))
+    })
 }
 
 /// Returns whether `adapter` is the GPU `gpu`.

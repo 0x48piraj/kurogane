@@ -892,7 +892,7 @@ mod tests {
         }
     }
 
-    // --- Every table is checked wherever --sign runs ----------------------
+    // Every table is checked wherever --sign runs
 
     #[test]
     fn an_empty_signing_section_checks() {
@@ -1023,7 +1023,7 @@ mod tests {
         assert!(check(broken_macos).is_err());
     }
 
-    // --- Windows PE files ----------------------------------------------------
+    // Windows PE files
 
     #[cfg(target_os = "windows")]
     mod windows_signing {
@@ -1348,7 +1348,7 @@ mod tests {
         }
     }
 
-    // --- macOS .app ----------------------------------------------------------
+    // macOS .app
 
     #[cfg(target_os = "macos")]
     mod macos_signing {

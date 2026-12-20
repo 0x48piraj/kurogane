@@ -1731,7 +1731,7 @@ mod tests {
         );
     }
 
-    // ---- Fake CEF objects ----
+    // Fake CEF objects
     //
     // A CEF object is a C structure of function pointers. A fake fills in
     // only the functions a test needs and counts every call made through
