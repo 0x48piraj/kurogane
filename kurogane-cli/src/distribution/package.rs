@@ -103,7 +103,7 @@ mod tests {
         // Verify the bundle was created successfully
         assert!(bundle.exists());
 
-        // content/ should not exist
+        // No content/ directory without a frontend
         assert!(
             !bundle.join("content").exists(),
             "content directory should not be created"

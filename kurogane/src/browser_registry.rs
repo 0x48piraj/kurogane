@@ -9,12 +9,12 @@ use crate::file_dialog::PendingFileDialogs;
 use crate::permissions::PendingPermissions;
 use crate::window::PendingPopups;
 
-/// Identifier of a browser, never reused while the application runs.
+/// Identifier of a browser. It is never reused while the application runs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct BrowserId(u32);
 
 impl BrowserId {
-    /// Returns the identifier as a number.
+    /// Identifier as a number.
     pub fn as_u32(&self) -> u32 {
         self.0
     }
@@ -29,7 +29,7 @@ impl BrowserId {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum BrowserType {
-    /// The start window's browser, a browser of
+    /// Start window's browser, a browser of
     /// [`AppInstance::create_window`](crate::AppInstance::create_window) or one
     /// embedded with
     /// [`AppInstance::create_child_browser`](crate::AppInstance::create_child_browser).
@@ -38,9 +38,9 @@ pub enum BrowserType {
     Popup,
     /// Chromium's developer tools. Its parent is the browser it inspects.
     DevTools,
-    /// A browser Chromium opened on its own, such as a window restored from an
-    /// earlier session. It closes with the application rather than keeping
-    /// it running.
+    /// A browser Chromium opened on its own (a window restored from an
+    /// earlier session for example). It closes with the application rather
+    /// than keeping it running.
     ChromeUi,
 }
 
@@ -48,18 +48,18 @@ pub enum BrowserType {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Rendering {
-    /// A window of its own: Kurogane's, a popup's or DevTools'.
+    /// A window of its own (Kurogane's, a popup's or DevTools').
     Window,
-    /// The application's own window, from
+    /// Application's own window for
     /// [`AppInstance::create_child_browser`](crate::AppInstance::create_child_browser).
     Embedded,
-    /// Frames handed to the application, from
+    /// Frames handed to the application for
     /// [`AppInstance::create_offscreen_browser`](crate::AppInstance::create_offscreen_browser).
     Offscreen,
 }
 
-/// What the runtime knows about an open browser, from
-/// [`AppHandle::browsers`](crate::AppHandle::browsers).
+/// What the runtime knows about an open browser as
+/// [`AppHandle::browsers`](crate::AppHandle::browsers) lists it.
 #[derive(Debug, Clone)]
 pub struct BrowserMetadata {
     /// Browser identifier.
@@ -80,36 +80,37 @@ pub struct BrowserMetadata {
 pub(crate) struct BrowserEntry {
     pub browser: Browser,
     pub metadata: BrowserMetadata,
-    /// Popups this browser opened that are not shown yet; they go with it
+    /// Popups this browser opened that are not shown yet; they go with it.
     pub pending_popups: PendingPopups,
     /// Origins let into this browser besides the application's own. The
     /// application's loads, the popup it is and the navigation hook let them
-    /// in (see [`crate::navigation`])
+    /// in (see [`crate::navigation`]).
     admitted: Vec<Origin>,
-    /// Popups this browser's page was allowed, by popup id, with the origin
-    /// each was opened to. The popup's own navigation there takes the entry
-    /// and lets that origin into the popup
+    /// Ids of the popups this browser's page was allowed and the origin each
+    /// was opened to. The popup's own navigation there takes the entry and
+    /// lets that origin into the popup.
     popup_origins: Vec<(i32, Origin)>,
     /// This browser's downloads Kurogane holds, those asking the user (one
-    /// Save As dialog at a time) and those refused; they go with the browser
+    /// Save As dialog at a time) and those refused; they go with the browser.
     pub downloads: Downloads<SavePrompt, DownloadItemCallback>,
     /// This browser's permission requests waiting for the application's
-    /// answer (see [`crate::permissions`]); its close denies them
+    /// answer (see [`crate::permissions`]); its close denies them.
     pub permissions: PendingPermissions,
     /// This browser's file dialogs waiting for the application's answer
-    /// (see [`crate::file_dialog`]); its close cancels them
+    /// (see [`crate::file_dialog`]); its close cancels them.
     pub file_dialogs: PendingFileDialogs,
     /// Last context menu this browser showed and what its items run
-    /// (see [`crate::context_menu`])
+    /// (see [`crate::context_menu`]).
     pub context_menu: Option<OpenMenu>,
-    /// The frames whose document's own origin is opaque (a sandboxed
-    /// document), as their renderer reports them
-    /// ([`crate::context_menu::opaque_document`])
+    /// Frames whose document's own origin is opaque (a sandboxed document)
+    /// as their renderer reports them
+    /// ([`crate::context_menu::opaque_document`]).
     pub opaque_documents: Vec<FrameId>,
 }
 
 impl BrowserEntry {
-    /// Whether `origin` was let into this browser. An opaque origin never is.
+    /// Returns whether `origin` was let into this browser. An opaque origin
+    /// never is.
     pub(crate) fn admits(&self, origin: &Origin) -> bool {
         !origin.is_opaque() && self.admitted.contains(origin)
     }
@@ -121,18 +122,19 @@ impl BrowserEntry {
         }
     }
 
-    /// Records that the popup `popup_id`, which this browser's page asked
-    /// for, opens to `origin`.
+    /// Records that popup `popup_id` this browser's page asked for opens to
+    /// `origin`.
     pub(crate) fn opens_popup(&mut self, popup_id: i32, origin: Origin) {
         self.popup_origins.push((popup_id, origin));
     }
 
-    /// Forgets the popup `popup_id`, which CEF gave up on.
+    /// Forgets popup `popup_id` once CEF gives up on it.
     pub(crate) fn popup_aborted(&mut self, popup_id: i32) {
         self.popup_origins.retain(|(id, _)| *id != popup_id);
     }
 
-    /// Takes the entry of a popup opened to `origin`, if any.
+    /// Takes the entry of a popup opened to `origin`. Returns whether there
+    /// was one.
     pub(crate) fn take_popup_origin(&mut self, origin: &Origin) -> bool {
         match self
             .popup_origins
@@ -163,7 +165,7 @@ impl BrowserRegistry {
         }
     }
 
-    /// Registers `browser`, or returns its id if it is registered already.
+    /// Registers `browser` when it is new and returns its id.
     ///
     /// CEF reports a browser to more than one handler and does not promise
     /// their order. Each handler registers it and the first one wins. The
@@ -233,7 +235,7 @@ impl BrowserRegistry {
         id
     }
 
-    /// Removes the browser and returns its entry, for the caller to release
+    /// Removes browser `id` and returns its entry. The caller releases it
     /// outside the registry's lock.
     pub fn unregister(&mut self, id: BrowserId) -> Option<BrowserEntry> {
         let state = self.browsers.remove(&id)?;
@@ -254,7 +256,7 @@ impl BrowserRegistry {
             .any(|state| state.metadata.browser_type != BrowserType::ChromeUi)
     }
 
-    /// The browsers Chromium opened on its own.
+    /// Returns the browsers Chromium opened on its own.
     pub fn chrome_ui_browsers(&self) -> Vec<Browser> {
         self.browsers
             .values()

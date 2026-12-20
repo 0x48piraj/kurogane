@@ -1,6 +1,6 @@
 //! GPU backend selection.
 //!
-//! Called once during CEF command-line processing before any browser is created.
+//! Runs once during CEF command-line processing before any browser is created.
 
 mod backend;
 mod detection;
@@ -18,7 +18,7 @@ pub use backend::GpuMode;
 
 use crate::chromium_flags::ChromiumFlags;
 
-/// Apply Chromium command-line flags for the configured GPU mode
+/// Applies Chromium command-line flags for GPU mode `mode`.
 pub(crate) fn apply_gpu_flags(flags: &mut ChromiumFlags, mode: GpuMode) {
     backend::apply_gpu_flags(flags, mode);
 }

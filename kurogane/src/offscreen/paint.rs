@@ -1,8 +1,8 @@
-//! Frames of offscreen browsers, delivered on CEF's UI thread.
+//! Delivers offscreen browsers' frames on CEF's UI thread.
 //!
 //! The application's frame callbacks need not be `Send`. They live in storage
-//! of the UI thread, the only thread that paints, runs them and drops them.
-//! The render handler, which CEF may release on any thread, holds their key.
+//! of the UI thread. That is the only thread that paints, runs them and drops
+//! them. The render handler holds their key; CEF may release it on any thread.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -14,18 +14,43 @@ use tanso::*;
 use tracing::{debug, error, warn};
 
 use super::{Layer, OffscreenEvent, PixelFrame, PixelRect, Shared, SharedTextureFrame};
+#[cfg(feature = "gpu-frames")]
+use super::ring::{GpuFramesError, chain};
 
 /// Frame callback the application gives with
-/// [`OffscreenOptions::on_pixels`](crate::OffscreenOptions::on_pixels).
+/// [`FrameSink::pixels`](crate::FrameSink::pixels).
 pub(crate) type OnPixels = Box<dyn FnMut(PixelFrame<'_>)>;
 
 /// Frame callback the application gives with
-/// [`OffscreenOptions::on_pixel_layers`](crate::OffscreenOptions::on_pixel_layers).
+/// [`FrameSink::pixel_layers`](crate::FrameSink::pixel_layers).
 pub(crate) type OnPixelLayers = Box<dyn FnMut(Layer<PixelFrame<'_>>)>;
 
 /// Frame callback the application gives with
-/// [`OffscreenOptions::on_shared_texture`](crate::OffscreenOptions::on_shared_texture).
+/// [`FrameSink::shared_texture`](crate::FrameSink::shared_texture).
 pub(crate) type OnSharedTexture = Box<dyn FnMut(Layer<SharedTextureFrame<'_>>)>;
+
+/// Where pixel frames go.
+pub(crate) enum PixelSink {
+    /// Whole frames with any popup drawn in.
+    Whole(OnPixels),
+    /// Frames of the view and of the popup as a layer each.
+    Layers(OnPixelLayers),
+}
+
+/// Where an offscreen browser's frames go.
+pub(crate) enum Delivery {
+    /// Application's pixel frames.
+    Pixels(PixelSink),
+    /// Application's textures. The frames Chromium composites in software go
+    /// where `software` says or nowhere.
+    SharedTexture {
+        texture: OnSharedTexture,
+        software: Option<PixelSink>,
+    },
+    /// Frame ring taking textures and pixels alike.
+    #[cfg(feature = "gpu-frames")]
+    Ring(super::ring::Writer),
+}
 
 thread_local! {
     /// Painters of this thread's offscreen browsers. Only CEF's UI thread has any.
@@ -39,7 +64,7 @@ pub(crate) struct PainterKey(u64);
 #[derive(Default)]
 struct Painters {
     next: u64,
-    /// None while its painter is out delivering a frame
+    /// Painters by key (`None` while one is out delivering a frame).
     slots: HashMap<PainterKey, Option<Painter>>,
 }
 
@@ -53,15 +78,16 @@ pub(crate) fn keep(painter: Painter) -> PainterKey {
     })
 }
 
-/// Drops the painter of `key`, its callbacks with it.
+/// Drops the painter of `key` and its callbacks.
 pub(crate) fn drop_painter(key: PainterKey) {
     // Dropped outside the borrow; a callback's drop may reach this storage
     let painter = PAINTERS.with_borrow_mut(|painters| painters.slots.remove(&key));
     drop(painter);
 }
 
-/// Runs `f` on the painter of `key`, taken out of the storage while `f` runs
-/// application code. Does nothing for a painter already out or gone.
+/// Runs `f` on the painter of `key`. The painter stays out of the storage
+/// while `f` runs application code. Does nothing for a painter already out or
+/// gone.
 fn with_painter<R>(key: PainterKey, f: impl FnOnce(&mut Painter) -> R) -> Option<R> {
     let mut painter = PAINTERS.with_borrow_mut(|painters| painters.slots.get_mut(&key)?.take())?;
     let result = f(&mut painter);
@@ -77,143 +103,96 @@ fn with_painter<R>(key: PainterKey, f: impl FnOnce(&mut Painter) -> R) -> Option
     Some(result)
 }
 
-/// Frame callbacks and buffers of one offscreen browser.
+/// Frames of one offscreen browser on their way out.
 pub(crate) struct Painter {
-    /// Whole frames, a popup drawn in
-    pixels: Option<OnPixels>,
-    /// Pixel frames, a popup a layer of its own
-    pixel_layers: Option<OnPixelLayers>,
-    /// CEF's textures, a popup a layer of its own
-    texture: Option<OnSharedTexture>,
-    /// Damage of the frame being delivered, kept to spare an allocation each frame
+    /// Where frames go or `None` once a callback panicked or the ring stopped.
+    delivery: Option<Delivery>,
+    /// Damage of the frame being delivered. Kept to spare an allocation each
+    /// frame.
     damage: Vec<PixelRect>,
-    /// The popup, composed into whole frames
+    /// Popup composed into whole frames.
     popup: Popup,
-    /// The popup's place over the view in pixels, for the layers
+    /// Popup's place over the view in pixels for the layers.
     place: PixelRect,
-    /// A software frame has come to a browser that takes textures alone
+    /// Whether a software frame has come to a browser that takes textures
+    /// alone.
     software_dropped: bool,
-    /// Frame ring, in place of the callbacks. Software frames reach it through
-    /// `pixels`.
-    #[cfg(feature = "gpu-frames")]
-    ring: Option<std::rc::Rc<RefCell<super::ring::Writer>>>,
 }
 
 impl Painter {
-    /// Painter delivering frames to the callbacks given.
-    pub(crate) fn new(
-        pixels: Option<OnPixels>,
-        pixel_layers: Option<OnPixelLayers>,
-        texture: Option<OnSharedTexture>,
-    ) -> Self {
+    /// Painter delivering frames to `delivery`.
+    pub(crate) fn new(delivery: Delivery) -> Self {
         Self {
-            pixels,
-            pixel_layers,
-            texture,
+            delivery: Some(delivery),
             damage: Vec::new(),
             popup: Popup::default(),
             place: PixelRect::default(),
             software_dropped: false,
-            #[cfg(feature = "gpu-frames")]
-            ring: None,
         }
     }
 
-    /// Returns the painter writing its frames to the ring of `writer`.
-    #[cfg(feature = "gpu-frames")]
-    pub(crate) fn with_ring(self, writer: super::ring::Writer) -> Self {
-        let writer = std::rc::Rc::new(RefCell::new(writer));
-        let software = std::rc::Rc::clone(&writer);
-        Self {
-            pixels: Some(Box::new(move |frame| software.borrow_mut().pixels(&frame))),
-            ring: Some(writer),
-            ..self
-        }
-    }
-
-    /// Writes a frame of CEF's texture to the ring. Returns None for a browser
-    /// without a ring, else whether it needs a frame of the view next.
-    #[cfg(feature = "gpu-frames")]
-    fn paint_ring(
-        &mut self,
-        element: PaintElementType,
-        dirty: &[Rect],
-        info: &AcceleratedPaintInfo,
-    ) -> Option<Result<bool, String>> {
-        let writer = self.ring.as_ref()?;
-        // SAFETY: info is the one CEF passed to the running on_accelerated_paint
-        let Some(frame) = (unsafe { SharedTextureFrame::new(info, &[]) }) else {
-            debug!("an offscreen frame came without its texture");
-            return Some(Ok(false));
+    /// Takes a frame in pixels of the view or of its popup that Chromium
+    /// composited in software.
+    fn paint(&mut self, element: PaintElementType, dirty: &[Rect], frame: Pixels<'_>) -> Painted {
+        let Some(mut delivery) = self.delivery.take() else {
+            return Painted::default();
         };
-        let mut writer = writer.borrow_mut();
-        let written = if element == PaintElementType::POPUP {
-            writer.popup_frame(&frame).map(|()| true)
-        } else {
-            let damage = dirty.first().map(PixelRect::from_cef).unwrap_or_default();
-            writer.view_frame(&frame, damage).map(|()| false)
-        };
-        let wants_view = writer.take_wants_view();
-        drop(writer);
-        let written = written.map(|needs_view| needs_view || wants_view);
-        if written.is_err() {
-            self.end_ring();
-        }
-        Some(written)
-    }
-
-    /// Ends the ring, which takes no more frames.
-    #[cfg(feature = "gpu-frames")]
-    fn end_ring(&mut self) {
-        self.ring = None;
-        self.pixels = None;
-    }
-
-    /// Returns how the software frame just delivered went, None for a browser
-    /// without a ring.
-    #[cfg(feature = "gpu-frames")]
-    fn ring_outcome(&mut self) -> Option<Result<(), String>> {
-        let failure = self.ring.as_ref()?.borrow_mut().take_failure();
-        Some(match failure {
-            Some(problem) => {
-                self.end_ring();
-                Err(problem)
+        let (goes_on, painted) = match &mut delivery {
+            Delivery::Pixels(PixelSink::Whole(f))
+            | Delivery::SharedTexture {
+                software: Some(PixelSink::Whole(f)),
+                ..
+            } => (
+                self.paint_whole(element, dirty, frame, &mut |frame| {
+                    guarded("on_pixels", || f(frame))
+                })
+                .is_ok(),
+                Painted::default(),
+            ),
+            Delivery::Pixels(PixelSink::Layers(f))
+            | Delivery::SharedTexture {
+                software: Some(PixelSink::Layers(f)),
+                ..
+            } => {
+                self.damage.clear();
+                self.damage.extend(dirty.iter().map(PixelRect::from_cef));
+                let frame = frame.with_damage(&self.damage);
+                let layer = if element == PaintElementType::POPUP {
+                    Layer::Popup {
+                        frame,
+                        place: self.place,
+                    }
+                } else {
+                    Layer::View(frame)
+                };
+                (
+                    guarded("on_pixel_layers", || f(layer)).is_ok(),
+                    Painted::default(),
+                )
             }
-            None => Ok(()),
-        })
-    }
-
-    /// Tells the ring of the popup's place, None for no popup. Returns whether
-    /// it needs a frame of the view.
-    #[cfg(feature = "gpu-frames")]
-    fn ring_popup(&mut self, place: Option<PixelRect>) -> bool {
-        let writer = self.ring.as_ref();
-        writer.is_some_and(|writer| writer.borrow_mut().place_popup(place))
-    }
-
-    /// Takes a frame in pixels of the view or of its popup.
-    fn paint(&mut self, element: PaintElementType, dirty: &[Rect], frame: Pixels<'_>) {
-        if self.pixels.is_some() {
-            self.paint_whole(element, dirty, frame);
-        } else if self.pixel_layers.is_some() {
-            self.damage.clear();
-            self.damage.extend(dirty.iter().map(PixelRect::from_cef));
-            let frame = frame.with_damage(&self.damage);
-            let layer = if element == PaintElementType::POPUP {
-                Layer::Popup {
-                    frame,
-                    place: self.place,
+            Delivery::SharedTexture { software: None, .. } => {
+                if !self.software_dropped {
+                    self.software_dropped = true;
+                    warn!(
+                        "an offscreen browser that takes shared textures alone got a frame Chromium composited in software; it drops such frames"
+                    );
                 }
-            } else {
-                Layer::View(frame)
-            };
-            guarded(&mut self.pixel_layers, "on_pixel_layers", |f| f(layer));
-        } else if !self.software_dropped {
-            self.software_dropped = true;
-            warn!(
-                "an offscreen browser that takes shared textures alone got a frame Chromium composited in software; it drops such frames"
-            );
+                (true, Painted::default())
+            }
+            #[cfg(feature = "gpu-frames")]
+            Delivery::Ring(writer) => {
+                let written =
+                    self.paint_whole(element, dirty, frame, &mut |frame| writer.pixels(&frame));
+                // A frame of the view holds the popup the painter composes
+                let mut painted = Painted::default();
+                painted.repaints.view = writer.take_lost_frames();
+                (painted.ring(written), painted)
+            }
+        };
+        if goes_on {
+            self.delivery = Some(delivery);
         }
+        painted
     }
 
     /// Takes a frame in CEF's texture of the view or of its popup.
@@ -222,49 +201,205 @@ impl Painter {
         element: PaintElementType,
         dirty: &[Rect],
         info: &AcceleratedPaintInfo,
-    ) {
+    ) -> Painted {
+        let Some(mut delivery) = self.delivery.take() else {
+            return Painted::default();
+        };
         self.damage.clear();
         self.damage.extend(dirty.iter().map(PixelRect::from_cef));
         // SAFETY: info is the one CEF passed to the running on_accelerated_paint
-        let Some(frame) = (unsafe { SharedTextureFrame::new(info, &self.damage) }) else {
-            debug!("an offscreen frame came without its texture");
-            return;
-        };
-        let layer = if element == PaintElementType::POPUP {
-            Layer::Popup {
-                frame,
-                place: self.place,
+        let frame = unsafe { SharedTextureFrame::new(info, &self.damage) };
+        let (goes_on, painted) = match (&mut delivery, frame) {
+            (_, None) => {
+                debug!("an offscreen frame came without its texture");
+                #[cfg(feature = "gpu-frames")]
+                if matches!(&delivery, Delivery::Ring(_)) {
+                    let mut painted = Painted::default();
+                    let goes_on = painted.ring(Err(GpuFramesError::failed(
+                        "an offscreen frame came without its texture",
+                    )));
+                    return {
+                        if goes_on {
+                            self.delivery = Some(delivery);
+                        }
+                        painted
+                    };
+                }
+                (true, Painted::default())
             }
-        } else {
-            Layer::View(frame)
+            (Delivery::SharedTexture { texture, .. }, Some(frame)) => {
+                let layer = if element == PaintElementType::POPUP {
+                    Layer::Popup {
+                        frame,
+                        place: self.place,
+                    }
+                } else {
+                    Layer::View(frame)
+                };
+                (
+                    guarded("on_shared_texture", || texture(layer)).is_ok(),
+                    Painted::default(),
+                )
+            }
+            #[cfg(feature = "gpu-frames")]
+            (Delivery::Ring(writer), Some(frame)) => {
+                let written = if element == PaintElementType::POPUP {
+                    writer.popup_frame(&frame).map(|()| true)
+                } else {
+                    let damage = dirty.first().map(PixelRect::from_cef).unwrap_or_default();
+                    writer.view_frame(&frame, damage).map(|()| false)
+                };
+                let lost = writer.take_lost_frames();
+                // A loss takes the view and the popup's layer with it
+                let mut painted = Painted {
+                    repaints: Repaints {
+                        view: lost || written.as_ref().is_ok_and(|needs_view| *needs_view),
+                        popup: lost && self.popup.shown,
+                    },
+                    ..Painted::default()
+                };
+                (painted.ring(written.map(|_| ())), painted)
+            }
+            // CEF sends a browser of pixels no textures
+            (Delivery::Pixels(_), Some(_)) => (true, Painted::default()),
         };
-        guarded(&mut self.texture, "on_shared_texture", |f| f(layer));
+        if goes_on {
+            self.delivery = Some(delivery);
+        }
+        painted
     }
 
-    /// Delivers a whole frame of the view, the popup drawn in while it shows.
-    fn paint_whole(&mut self, element: PaintElementType, dirty: &[Rect], frame: Pixels<'_>) {
+    /// Shows or hides the popup.
+    fn popup_shown(&mut self, shown: bool) -> Painted {
+        self.popup.shown = shown;
+        let Some(mut delivery) = self.delivery.take() else {
+            return Painted::default();
+        };
+        let mut painted = Painted::default();
+        // The layers hear of the popup's end
+        let mut goes_on = shown
+            || match &mut delivery {
+                Delivery::Pixels(PixelSink::Layers(f)) => {
+                    guarded("on_pixel_layers", || f(Layer::PopupHidden)).is_ok()
+                }
+                Delivery::SharedTexture { texture, software } => {
+                    guarded("on_shared_texture", || texture(Layer::PopupHidden)).is_ok()
+                        && match software {
+                            Some(PixelSink::Layers(f)) => {
+                                guarded("on_pixel_layers", || f(Layer::PopupHidden)).is_ok()
+                            }
+                            _ => true,
+                        }
+                }
+                _ => true,
+            };
+        // Whole frames draw the popup in
+        goes_on = goes_on
+            && match &mut delivery {
+                Delivery::Pixels(PixelSink::Whole(f))
+                | Delivery::SharedTexture {
+                    software: Some(PixelSink::Whole(f)),
+                    ..
+                } => match self
+                    .whole_popup_shown(shown, &mut |frame| guarded("on_pixels", || f(frame)))
+                {
+                    Ok(needs_view) => {
+                        painted.repaints.view = needs_view;
+                        true
+                    }
+                    Err(Panicked) => false,
+                },
+                #[cfg(feature = "gpu-frames")]
+                Delivery::Ring(writer) => {
+                    let written = self.whole_popup_shown(shown, &mut |frame| writer.pixels(&frame));
+                    // The ring's own popup layer for frames of textures
+                    let moved = !shown && writer.place_popup(None);
+                    // A frame of the view holds the popup the painter composes
+                    let lost = writer.take_lost_frames();
+                    painted.repaints.view =
+                        moved || lost || written.as_ref().is_ok_and(|needs_view| *needs_view);
+                    painted.ring(written.map(|_| ()))
+                }
+                _ => true,
+            };
+        if goes_on {
+            self.delivery = Some(delivery);
+        }
+        painted
+    }
+
+    /// Places the popup at `place` in view pixels.
+    fn popup_placed(&mut self, place: PixelRect) -> Painted {
+        self.place = place;
+        let Some(mut delivery) = self.delivery.take() else {
+            return Painted::default();
+        };
+        let mut painted = Painted::default();
+        // A layer takes a frame of the popup to carry the new place
+        let layered = matches!(
+            delivery,
+            Delivery::Pixels(PixelSink::Layers(_)) | Delivery::SharedTexture { .. }
+        );
+        painted.repaints.popup = self.popup.shown && layered;
+        let goes_on = match &mut delivery {
+            Delivery::Pixels(PixelSink::Whole(f))
+            | Delivery::SharedTexture {
+                software: Some(PixelSink::Whole(f)),
+                ..
+            } => {
+                self.popup.place = (place.x as i32, place.y as i32);
+                self.deliver_composed(&mut |frame| guarded("on_pixels", || f(frame)))
+                    .is_ok()
+            }
+            #[cfg(feature = "gpu-frames")]
+            Delivery::Ring(writer) => {
+                self.popup.place = (place.x as i32, place.y as i32);
+                let composed = self.deliver_composed(&mut |frame| writer.pixels(&frame));
+                let moved = writer.place_popup(Some(place));
+                // A frame of the view holds the popup the painter composes
+                let lost = writer.take_lost_frames();
+                painted.repaints.view = moved || lost;
+                painted.ring(composed)
+            }
+            _ => true,
+        };
+        if goes_on {
+            self.delivery = Some(delivery);
+        }
+        painted
+    }
+
+    /// Delivers a whole frame of the view through `deliver` with the popup
+    /// drawn in while it shows.
+    fn paint_whole<E>(
+        &mut self,
+        element: PaintElementType,
+        dirty: &[Rect],
+        frame: Pixels<'_>,
+        deliver: &mut impl FnMut(PixelFrame<'_>) -> Result<(), E>,
+    ) -> Result<(), E> {
         if element == PaintElementType::POPUP {
             self.popup.pixels.copy_from(frame);
-            self.deliver_composed();
-            return;
+            return self.deliver_composed(deliver);
         }
         if !self.popup.shown {
             self.damage.clear();
             self.damage.extend(dirty.iter().map(PixelRect::from_cef));
-            let frame = frame.with_damage(&self.damage);
-            guarded(&mut self.pixels, "on_pixels", |f| f(frame));
-            return;
+            return deliver(frame.with_damage(&self.damage));
         }
         self.popup.view.copy_from(frame);
-        self.deliver_composed();
+        self.deliver_composed(deliver)
     }
 
-    /// Delivers the view with the popup drawn over it once the popup has a
-    /// frame, the view alone before.
-    fn deliver_composed(&mut self) {
+    /// Delivers the view through `deliver` with the popup drawn over it once
+    /// the popup has a frame. The view goes alone before that.
+    fn deliver_composed<E>(
+        &mut self,
+        deliver: &mut impl FnMut(PixelFrame<'_>) -> Result<(), E>,
+    ) -> Result<(), E> {
         let popup = &mut self.popup;
         if !popup.shown || popup.view.is_empty() {
-            return;
+            return Ok(());
         }
         popup.composed.clear();
         popup.composed.extend_from_slice(&popup.view.bytes);
@@ -278,74 +413,53 @@ impl Painter {
         };
         self.damage.clear();
         self.damage.push(view.whole());
-        let frame = view.with_damage(&self.damage);
-        guarded(&mut self.pixels, "on_pixels", |f| f(frame));
+        deliver(view.with_damage(&self.damage))
     }
 
-    /// Shows or hides the popup. Returns whether whole frames need a frame of
-    /// the view.
-    fn popup_shown(&mut self, shown: bool) -> bool {
-        self.popup.shown = shown;
-        if !shown {
-            guarded(&mut self.pixel_layers, "on_pixel_layers", |f| {
-                f(Layer::PopupHidden)
-            });
-            guarded(&mut self.texture, "on_shared_texture", |f| {
-                f(Layer::PopupHidden)
-            });
-        }
-        if self.pixels.is_none() {
-            return false;
-        }
+    /// Takes the popup's showing for whole frames delivered through
+    /// `deliver`. Returns whether they need a frame of the view.
+    fn whole_popup_shown<E>(
+        &mut self,
+        shown: bool,
+        deliver: &mut impl FnMut(PixelFrame<'_>) -> Result<(), E>,
+    ) -> Result<bool, E> {
         if shown {
-            return self.popup.view.is_empty();
+            return Ok(self.popup.view.is_empty());
         }
-        // The kept view is the latest; delivered, it takes the popup away
+        // The kept view is the latest; delivering it takes the popup away
         let view = std::mem::take(&mut self.popup.view);
         self.popup = Popup::default();
         if !view.is_empty() {
             let frame = view.as_pixels();
             self.damage.clear();
             self.damage.push(frame.whole());
-            let frame = frame.with_damage(&self.damage);
-            guarded(&mut self.pixels, "on_pixels", |f| f(frame));
+            deliver(frame.with_damage(&self.damage))?;
         }
-        false
-    }
-
-    /// Places the popup at `place`, view pixels. Returns whether the layers
-    /// need a frame of the popup to carry the new place.
-    fn popup_placed(&mut self, place: PixelRect) -> bool {
-        self.place = place;
-        if self.pixels.is_some() {
-            self.popup.place = (place.x as i32, place.y as i32);
-            self.deliver_composed();
-        }
-        self.popup.shown && (self.pixel_layers.is_some() || self.texture.is_some())
+        Ok(false)
     }
 }
 
-/// Runs one of the application's frame callbacks with `call`; a callback
-/// that panics takes no more frames.
-fn guarded<C: ?Sized>(callback: &mut Option<Box<C>>, name: &str, call: impl FnOnce(&mut C)) {
-    let Some(f) = callback.as_mut() else {
-        return;
-    };
-    if catch_unwind(AssertUnwindSafe(|| call(&mut **f))).is_err() {
+/// Panic of an application's frame callback. The callback takes no more
+/// frames.
+struct Panicked;
+
+/// Runs the application's frame callback `name` through `call`.
+fn guarded(name: &str, call: impl FnOnce()) -> Result<(), Panicked> {
+    catch_unwind(AssertUnwindSafe(call)).map_err(|_| {
         error!("an offscreen browser's {name} panicked; it takes no more frames");
-        *callback = None;
-    }
+        Panicked
+    })
 }
 
 /// Popup of a `<select>` or picker and the frames composed with it.
 #[derive(Default)]
 struct Popup {
     shown: bool,
-    /// Top-left corner in view pixels
+    /// Top-left corner in view pixels.
     place: (i32, i32),
-    /// Latest frame of the view while the popup shows
+    /// Latest frame of the view while the popup shows.
     view: Owned,
-    /// Latest frame of the popup
+    /// Latest frame of the popup.
     pixels: Owned,
     composed: Vec<u8>,
 }
@@ -359,7 +473,7 @@ struct Pixels<'a> {
 }
 
 impl<'a> Pixels<'a> {
-    /// The frame CEF lends as `buffer` of `width` by `height` pixels, None when
+    /// Frame CEF lends as `buffer` of `width` by `height` pixels or `None` when
     /// the sizes disagree.
     fn new(buffer: &'a [u8], width: c_int, height: c_int) -> Option<Self> {
         let width = u32::try_from(width).ok()?;
@@ -423,8 +537,8 @@ impl Owned {
     }
 }
 
-/// Copies `popup` into `out`, a frame the size of `view`, with its top-left
-/// corner at `place`; what falls outside is cut.
+/// Copies `popup` with its top-left corner at `place` into `out` (a frame the
+/// size of `view`); what falls outside is cut.
 fn blit(out: &mut [u8], view: &Owned, popup: &Owned, place: (i32, i32)) {
     let (left, top) = (i64::from(place.0), i64::from(place.1));
     let (view_w, view_h) = (i64::from(view.width), i64::from(view.height));
@@ -446,7 +560,7 @@ fn blit(out: &mut [u8], view: &Owned, popup: &Owned, place: (i32, i32)) {
     }
 }
 
-// Asks CEF for a fresh frame of the view or the popup, outside the callback
+// Asks CEF for a fresh frame of the view or the popup outside the callback
 // that needs it
 wrap_task! {
     struct Repaint {
@@ -466,7 +580,7 @@ wrap_task! {
 /// Posts a repaint of `element` of `browser` to the UI thread.
 fn repaint_later(browser: &Browser, element: PaintElementType) {
     let mut task = Repaint::new(browser.clone(), element);
-    if post_task(ThreadId::UI, &mut task) == 0 {
+    if !crate::pump::post_ui(&mut task) {
         debug!("CEF refused a repaint of an offscreen browser");
     }
 }
@@ -483,7 +597,7 @@ wrap_render_handler! {
             *rect = Rect { x: 0, y: 0, width, height };
         }
 
-        // The page's window on the screen, which its screenX and screenY read
+        // The page's window on the screen that its screenX and screenY read
         fn root_screen_rect(&self, _browser: &mut Browser, rect: &mut Rect) -> c_int {
             let (x, y, width, height) = self.shared.view().screen_rect();
             *rect = Rect { x, y, width, height };
@@ -502,7 +616,7 @@ wrap_render_handler! {
             1
         }
 
-        // The screen is the view, which keeps popups inside the frame
+        // The screen is the view; that keeps popups inside the frame
         fn screen_info(&self, _browser: &mut Browser, screen_info: &mut ScreenInfo) -> c_int {
             let view = self.shared.view();
             let (width, height) = view.dip_size();
@@ -517,27 +631,16 @@ wrap_render_handler! {
         }
 
         fn on_popup_show(&self, browser: &mut Browser, show: c_int) {
-            let needs_view = with_painter(self.key, |painter| {
-                let needs_view = painter.popup_shown(show != 0);
-                #[cfg(feature = "gpu-frames")]
-                let needs_view = (show == 0 && painter.ring_popup(None)) || needs_view;
-                needs_view
-            });
-            if needs_view == Some(true) {
-                repaint_later(browser, PaintElementType::VIEW);
+            if let Some(painted) = with_painter(self.key, |painter| painter.popup_shown(show != 0)) {
+                painted.settle(browser, &self.shared);
             }
         }
 
         // The rectangle is in view DIPs and may reach past the view
         fn on_popup_size(&self, browser: &mut Browser, rect: &Rect) {
             let place = pixels_of(rect, self.shared.view().scale());
-            let needs_popup = with_painter(self.key, |painter| painter.popup_placed(place));
-            if needs_popup == Some(true) {
-                repaint_later(browser, PaintElementType::POPUP);
-            }
-            #[cfg(feature = "gpu-frames")]
-            if with_painter(self.key, |painter| painter.ring_popup(Some(place))) == Some(true) {
-                repaint_later(browser, PaintElementType::VIEW);
+            if let Some(painted) = with_painter(self.key, |painter| painter.popup_placed(place)) {
+                painted.settle(browser, &self.shared);
             }
         }
 
@@ -549,8 +652,20 @@ wrap_render_handler! {
             _x: c_int,
             _y: c_int,
         ) -> c_int {
-            let event = self.shared.pointer(|pointer, scale| pointer.event(scale));
-            super::drag::start(self.key, browser, drag_data, allowed_ops, super::mouse_event(event)).into()
+            let (held, event) = self
+                .shared
+                .pointer(|pointer, scale| (pointer.holds_button(), pointer.event(scale)));
+            let event = super::mouse_event(event);
+            super::drag::start(
+                self.key,
+                browser,
+                drag_data,
+                allowed_ops,
+                event,
+                held,
+                self.shared.view().dip_size(),
+            )
+            .into()
         }
 
         fn update_drag_cursor(&self, _browser: &mut Browser, operation: DragOperationsMask) {
@@ -565,15 +680,22 @@ wrap_render_handler! {
             character_bounds: &[Rect],
         ) {
             let Some(area) = character_bounds.iter().copied().reduce(union) else {
+                self.shared.set_ime_ended(true);
+                if let Some(area) = self.shared.ime_field() {
+                    self.shared.events.push(OffscreenEvent::ImeArea(area));
+                }
                 return;
             };
+            if self.shared.ime_ended() {
+                return;
+            }
             let area = pixels_of(&area, self.shared.view().scale());
             self.shared.events.push(OffscreenEvent::ImeArea(area));
         }
 
         fn on_paint(
             &self,
-            _browser: &mut Browser,
+            browser: &mut Browser,
             type_: PaintElementType,
             dirty_rects: &[Rect],
             buffer: &[u8],
@@ -584,10 +706,8 @@ wrap_render_handler! {
                 debug!("an offscreen frame of {width}x{height} came with {} bytes", buffer.len());
                 return;
             };
-            with_painter(self.key, |painter| painter.paint(type_, dirty_rects, frame));
-            #[cfg(feature = "gpu-frames")]
-            if let Some(Some(written)) = with_painter(self.key, Painter::ring_outcome) {
-                report_ring(&self.shared, written);
+            if let Some(painted) = with_painter(self.key, |painter| painter.paint(type_, dirty_rects, frame)) {
+                painted.settle(browser, &self.shared);
             }
         }
 
@@ -598,29 +718,80 @@ wrap_render_handler! {
             dirty_rects: &[Rect],
             info: &AcceleratedPaintInfo,
         ) {
-            #[cfg(feature = "gpu-frames")]
-            if let Some(Some(written)) = with_painter(self.key, |painter| painter.paint_ring(type_, dirty_rects, info)) {
-                let needs_view = *written.as_ref().unwrap_or(&false);
-                report_ring(&self.shared, written.map(|_| ()));
-                if needs_view {
-                    repaint_later(browser, PaintElementType::VIEW);
-                }
-                return;
+            if let Some(painted) = with_painter(self.key, |painter| painter.paint_texture(type_, dirty_rects, info)) {
+                painted.settle(browser, &self.shared);
             }
-            with_painter(self.key, |painter| painter.paint_texture(type_, dirty_rects, info));
         }
     }
 }
 
-/// Tells the host how a write to the ring went.
-#[cfg(feature = "gpu-frames")]
-fn report_ring(shared: &Shared, written: Result<(), String>) {
-    match written {
-        Ok(()) => shared.events.wake(),
-        Err(problem) => {
-            error!("an offscreen browser's frame ring stopped: {problem}");
-            shared.events.push(OffscreenEvent::GpuFramesFailed(problem));
+/// Frames to ask CEF for again.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct Repaints {
+    /// Whether to ask for a frame of the view.
+    view: bool,
+    /// Whether to ask for a frame of the popup.
+    popup: bool,
+}
+
+impl Repaints {
+    /// Posts the repaints of `browser` that bring the frames.
+    fn post(self, browser: &Browser) {
+        if self.view {
+            repaint_later(browser, PaintElementType::VIEW);
         }
+        if self.popup {
+            repaint_later(browser, PaintElementType::POPUP);
+        }
+    }
+}
+
+/// What a frame or a popup's change leaves to the render handler.
+#[derive(Debug, Default)]
+#[must_use]
+struct Painted {
+    /// Frames to ask CEF for again.
+    repaints: Repaints,
+    /// Whether the ring wrote a frame the host may lease.
+    #[cfg(feature = "gpu-frames")]
+    ring_written: bool,
+    /// Why the ring stopped for the host.
+    #[cfg(feature = "gpu-frames")]
+    ring_failed: Option<GpuFramesError>,
+}
+
+impl Painted {
+    /// Takes how a write to the ring went. Returns whether the ring goes on.
+    #[cfg(feature = "gpu-frames")]
+    fn ring(&mut self, written: Result<(), GpuFramesError>) -> bool {
+        match written {
+            Ok(()) => {
+                self.ring_written = true;
+                true
+            }
+            Err(problem) => {
+                self.ring_failed = Some(problem);
+                false
+            }
+        }
+    }
+
+    /// Posts the repaints of `browser` and tells the host of `shared` how the
+    /// ring went.
+    fn settle(self, browser: &Browser, shared: &Shared) {
+        self.repaints.post(browser);
+        #[cfg(feature = "gpu-frames")]
+        if let Some(problem) = self.ring_failed {
+            error!(
+                "an offscreen browser's frame ring stopped: {}",
+                chain(&problem)
+            );
+            shared.events.push(OffscreenEvent::GpuFramesFailed(problem));
+        } else if self.ring_written {
+            shared.events.wake();
+        }
+        #[cfg(not(feature = "gpu-frames"))]
+        let _ = shared;
     }
 }
 
@@ -635,16 +806,19 @@ fn pixels_of(rect: &Rect, scale: f64) -> PixelRect {
     })
 }
 
-/// Returns the smallest rectangle holding `a` and `b`.
+/// Returns the smallest rectangle holding `a` and `b`. Its edges saturate at
+/// the ends of the numbers the renderer can give.
 fn union(a: Rect, b: Rect) -> Rect {
     let (left, top) = (a.x.min(b.x), a.y.min(b.y));
-    let right = (a.x + a.width).max(b.x + b.width);
-    let bottom = (a.y + a.height).max(b.y + b.height);
+    let right = a.x.saturating_add(a.width).max(b.x.saturating_add(b.width));
+    let bottom =
+        a.y.saturating_add(a.height)
+            .max(b.y.saturating_add(b.height));
     Rect {
         x: left,
         y: top,
-        width: right - left,
-        height: bottom - top,
+        width: right.saturating_sub(left),
+        height: bottom.saturating_sub(top),
     }
 }
 
@@ -666,6 +840,24 @@ mod tests {
     }
 
     #[test]
+    fn a_union_of_the_renderers_extremes_saturates() {
+        let far = Rect {
+            x: i32::MAX - 1,
+            y: 0,
+            width: 10,
+            height: 10,
+        };
+        let near = Rect {
+            x: i32::MIN,
+            y: 0,
+            width: 1,
+            height: 1,
+        };
+        let both = union(far, near);
+        assert_eq!((both.x, both.width, both.height), (i32::MIN, i32::MAX, 10));
+    }
+
+    #[test]
     fn a_popup_is_drawn_at_its_place_and_cut_at_the_edge() {
         let view = frame(4, 3, 0);
         let popup = frame(2, 2, 9);
@@ -683,16 +875,15 @@ mod tests {
 
     #[test]
     fn a_moved_popup_asks_for_a_frame_only_where_layers_take_it() {
-        let mut layered = Painter::new(
-            Some(Box::new(|_| {})),
-            None,
-            Some(Box::new(|_: Layer<SharedTextureFrame<'_>>| {})),
-        );
-        layered.popup_shown(true);
-        assert!(layered.popup_placed(PixelRect::default()));
+        let mut layered = Painter::new(Delivery::SharedTexture {
+            texture: Box::new(|_| {}),
+            software: Some(PixelSink::Whole(Box::new(|_| {}))),
+        });
+        let _ = layered.popup_shown(true);
+        assert!(layered.popup_placed(PixelRect::default()).repaints.popup);
 
-        let mut composed = Painter::new(Some(Box::new(|_| {})), None, None);
-        composed.popup_shown(true);
-        assert!(!composed.popup_placed(PixelRect::default()));
+        let mut composed = Painter::new(Delivery::Pixels(PixelSink::Whole(Box::new(|_| {}))));
+        let _ = composed.popup_shown(true);
+        assert!(!composed.popup_placed(PixelRect::default()).repaints.popup);
     }
 }

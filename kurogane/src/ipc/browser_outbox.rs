@@ -1,13 +1,14 @@
-//! The browser's messages on their way to a renderer.
+//! Messages of the browser on their way to a renderer.
 //!
 //! Each frame's messages leave in the order sent. Those sent while one of a
-//! page's messages is handled leave once it is done, each frame's as one
-//! message, early when a batch fills. The sender's carries the answer that
-//! closes the page's message when it asked for one, with the closes that wait.
-//! Those sent off the UI thread wait for a task on the UI thread, which sends
-//! each frame's together. Other threads' messages queued before a handling
-//! leave before its messages and those queued during it leave after them. A
-//! thread a handler starts never overtakes what the handler sent first.
+//! page's messages is handled leave once it is done. Each frame's leave as
+//! one message (early when a batch fills). The sender's message carries the
+//! closes that wait and the answer that closes the page's message when it
+//! asked for one. Those sent off the UI thread wait for a task on the UI
+//! thread. That task sends each frame's together. Other threads' messages
+//! queued before a handling leave before its messages and those queued
+//! during it leave after them. A thread a handler starts never overtakes what
+//! the handler sent first.
 
 use std::cell::RefCell;
 use std::sync::mpsc::{channel, Receiver, Sender};
@@ -23,7 +24,7 @@ use crate::ipc::FrameId;
 
 /// What leaves for a frame now.
 enum Leaving<'a> {
-    /// Messages that leave together, closing `closes` of the page's messages.
+    /// Messages that leave together and close `closes` of the page's messages.
     Together { messages: &'a Batch, closes: u32 },
     /// One message too large for a batch.
     Alone {
@@ -40,8 +41,8 @@ struct Waiting<F> {
     closes: u32,
 }
 
-/// Messages for several frames, each frame's to leave as one. Generic over
-/// the frame so the grouping can be tested without CEF.
+/// Messages for several frames. Each frame's leave as one. Generic over the
+/// frame so the grouping can be tested without CEF.
 struct Outgoing<F> {
     frames: Vec<Waiting<F>>,
 }
@@ -100,22 +101,22 @@ impl<F: Clone> Outgoing<F> {
             .any(|w| w.frame_id == *frame_id && !w.messages.is_empty())
     }
 
-    /// Sends the messages waiting for `frame_id`, keeping its closes.
+    /// Sends the messages waiting for `frame_id` and keeps its closes.
     fn leave_frame(&mut self, frame_id: &FrameId, leave: &mut impl FnMut(&F, Leaving<'_>)) {
         if let Some(waiting) = self.frames.iter_mut().find(|w| w.frame_id == *frame_id) {
             waiting.leave_messages(leave);
         }
     }
 
-    /// Sends every frame's waiting messages, keeping their closes.
+    /// Sends every frame's waiting messages and keeps their closes.
     fn leave_messages(&mut self, leave: &mut impl FnMut(&F, Leaving<'_>)) {
         for waiting in &mut self.frames {
             waiting.leave_messages(leave);
         }
     }
 
-    /// Sends every frame's waiting messages with its closes, in the order
-    /// the frames came.
+    /// Sends every frame's waiting messages with its closes in the order the
+    /// frames came.
     fn finish(self, leave: &mut impl FnMut(&F, Leaving<'_>)) {
         for waiting in self.frames {
             if !waiting.messages.is_empty() || waiting.closes > 0 {
@@ -132,7 +133,7 @@ impl<F: Clone> Outgoing<F> {
 }
 
 impl<F> Waiting<F> {
-    /// Sends the waiting messages, keeping the closes.
+    /// Sends the waiting messages and keeps the closes.
     fn leave_messages(&mut self, leave: &mut impl FnMut(&F, Leaving<'_>)) {
         if self.messages.is_empty() {
             return;
@@ -148,7 +149,7 @@ impl<F> Waiting<F> {
     }
 }
 
-/// Sends what leaves for `frame`, after what waits for the UI thread's task.
+/// Sends what leaves for `frame` after what waits for the UI thread's task.
 fn send_leaving(frame: &Frame, leaving: Leaving<'_>) {
     send_laters(take_waiting());
     send_now(frame, leaving);
@@ -179,22 +180,22 @@ thread_local! {
     static COLLECTING: RefCell<Option<Collecting>> = const { RefCell::new(None) };
 }
 
-/// Collects what the browser sends while it handles one of a page's
-/// messages. On drop each frame's leaves as one message, the sender's with
+/// Collector of what the browser sends while it handles one of a page's
+/// messages. On drop each frame's leaves as one message. The sender's carries
 /// the answer that closes the page's message when it asked for one. When
 /// nothing went to the sender that answer leaves from the UI thread's next
-/// task, beside the others made meanwhile. A message handled inside another's
-/// handling, as in a nested message loop, has its own scope; the outer one's
+/// task beside the others made meanwhile. A message handled inside another's
+/// handling (as in a nested message loop) has its own scope; the outer one's
 /// messages leave first and it resumes when the inner one ends.
 #[must_use]
 pub(crate) struct Scope {
-    /// The collecting this one interrupted.
+    /// Outer collecting this one interrupted.
     outer: Option<Collecting>,
 }
 
 impl Scope {
-    /// Begins collecting for a message from `sender`, `answers` when it
-    /// asked for answers.
+    /// Begins collecting for a message from `sender`. `answers` is true when
+    /// it asked for answers.
     pub(crate) fn begin(sender: &Frame, sender_id: FrameId, answers: bool) -> Self {
         let collecting = Collecting {
             sender_id,
@@ -227,13 +228,13 @@ impl Drop for Scope {
             mut outgoing,
         } = collecting;
         // A close with nothing to ride with waits for the UI thread's next
-        // task, where other closes and messages may join it
+        // task. Other closes and messages may join it there
         let close_later = answers && !outgoing.has_messages(&sender_id);
         if answers && !close_later {
             outgoing.close(&sender_id, &sender);
         }
         // What other threads queued meanwhile leaves after this handling's
-        // messages, but closes among it ride with them
+        // messages; closes among it ride with them
         let waiting = take_waiting();
         let mut rest = Vec::with_capacity(waiting.len());
         for later in waiting {
@@ -256,8 +257,8 @@ impl Drop for Scope {
 }
 
 /// Sends `frame` a message whose payload is `payload`. It joins the scope
-/// collecting on this thread, or off the UI thread waits for the UI thread's
-/// next task, or else leaves at once after what waits.
+/// collecting on this thread. Off the UI thread it waits for the UI thread's
+/// next task. Otherwise it leaves at once after what waits.
 pub(crate) fn send(frame: &Frame, frame_id: &FrameId, envelope: &Envelope, payload: &[u8]) {
     if collect(frame, frame_id, envelope, payload) {
         return;
@@ -269,7 +270,7 @@ pub(crate) fn send(frame: &Frame, frame_id: &FrameId, envelope: &Envelope, paylo
     send_leaving(frame, Leaving::Alone { envelope, payload });
 }
 
-/// As [`send`], for a payload the caller hands over, which spares a copy off
+/// As [`send`] for a payload the caller hands over. That spares a copy off
 /// the UI thread.
 pub(crate) fn send_owned(frame: &Frame, frame_id: &FrameId, envelope: &Envelope, payload: Vec<u8>) {
     if collect(frame, frame_id, envelope, &payload) {
@@ -288,8 +289,8 @@ pub(crate) fn send_owned(frame: &Frame, frame_id: &FrameId, envelope: &Envelope,
     );
 }
 
-/// Adds a message to the scope collecting on this thread. Returns false when
-/// none is.
+/// Adds a message to the scope collecting on this thread. Returns whether
+/// one is.
 fn collect(frame: &Frame, frame_id: &FrameId, envelope: &Envelope, payload: &[u8]) -> bool {
     COLLECTING.with(|c| match c.borrow_mut().as_mut() {
         Some(collecting) => {
@@ -320,7 +321,7 @@ enum Later {
         envelope: Envelope,
         payload: Vec<u8>,
     },
-    /// A message too large for a batch, built off the UI thread.
+    /// A message too large for a batch that is built off the UI thread.
     Built {
         frame: Frame,
         frame_id: FrameId,
@@ -331,7 +332,7 @@ enum Later {
 }
 
 /// Queues a message made off the UI thread. One too large for a batch is
-/// built here, which keeps its copy off the UI thread.
+/// built here. That keeps its copy off the UI thread.
 fn later_message(frame: &Frame, frame_id: &FrameId, envelope: &Envelope, payload: Vec<u8>) {
     let (frame, frame_id) = (frame.clone(), frame_id.clone());
     if batch::fits(&[&payload]) {
@@ -353,8 +354,8 @@ fn later_message(frame: &Frame, frame_id: &FrameId, envelope: &Envelope, payload
     }
 }
 
-/// What waits for the UI thread's task. Unbounded like CEF's own queue for
-/// messages sent off the UI thread, which it stands in for; a thread that
+/// What waits for the UI thread's task. It stands in for CEF's own queue of
+/// messages sent off the UI thread and is unbounded like it; a thread that
 /// outruns the UI thread grows it as it grew CEF's.
 struct Laters {
     send: Sender<Later>,
@@ -375,15 +376,15 @@ fn laters() -> &'static Laters {
 
 /// Queues `later` for the UI thread and posts one task for it.
 fn later(later: Later) {
-    // The receiver lives in a static, so a send never fails
+    // The receiver lives in a static; a send never fails
     if laters().send.send(later).is_err() {
         return;
     }
     let mut task = LaterTask::new();
-    post_task(ThreadId::UI, &mut task);
+    crate::pump::post_ui(&mut task);
 }
 
-/// Takes everything that waits for the UI thread's task, in the order queued.
+/// Takes everything that waits for the UI thread's task in the order queued.
 fn take_waiting() -> Vec<Later> {
     match laters().receive.lock() {
         Ok(receive) => receive.try_iter().collect(),
@@ -391,8 +392,8 @@ fn take_waiting() -> Vec<Later> {
     }
 }
 
-/// Sends `waiting`, each frame's as few messages as its sizes allow, in
-/// order.
+/// Sends `waiting` in order. Each frame's goes as few messages as its sizes
+/// allow.
 fn send_laters(waiting: Vec<Later>) {
     if waiting.is_empty() {
         return;
@@ -439,8 +440,8 @@ mod tests {
     use crate::ipc::batch::{ALONE_MIN, BATCH_MAX};
     use crate::ipc::envelope::*;
 
-    /// What left for a frame, the ids it held with the closes it carried, or
-    /// one message alone.
+    /// What left for a frame (the ids it held with the closes it carried or
+    /// one message alone).
     #[derive(Debug, PartialEq)]
     enum Left {
         Together(&'static str, Vec<u32>, u32),

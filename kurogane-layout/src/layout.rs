@@ -1,7 +1,7 @@
 //! Bundle discovery for the running executable.
 //!
-//! A bundle is a directory marked with [`BUNDLE_MARKER`] beside its
-//! executable, or a macOS application bundle. It runs the Chromium runtime and
+//! A bundle is a macOS application bundle or a directory marked with
+//! [`BUNDLE_MARKER`] beside its executable. It runs the Chromium runtime and
 //! resources inside it and no other.
 
 use std::path::{Path, PathBuf};
@@ -49,12 +49,12 @@ fn app_bundle_contents(exe: &Path) -> Option<PathBuf> {
     Some(enclosing_application_contents(&contents).unwrap_or(contents))
 }
 
-/// Returns the bundled resource directory, if running from a bundle.
+/// Returns the bundled resource directory when running from a bundle.
 pub fn bundled_resource_root() -> Result<Option<PathBuf>, std::io::Error> {
     Ok(bundled_resource_root_for(&std::env::current_exe()?))
 }
 
-/// Returns the resource root for a bundled executable.
+/// Returns the resource root of the bundled executable `exe`.
 fn bundled_resource_root_for(exe: &Path) -> Option<PathBuf> {
     #[cfg(target_os = "macos")]
     {
@@ -65,7 +65,7 @@ fn bundled_resource_root_for(exe: &Path) -> Option<PathBuf> {
 
     let dir = marked_bundle_dir(exe)?;
 
-    // Linux keeps the executable in `runtime/`, below the bundle's root
+    // Linux keeps the executable in `runtime/` below the bundle's root
     if cfg!(target_os = "linux") {
         dir.parent().map(Path::to_path_buf)
     } else {
@@ -73,19 +73,20 @@ fn bundled_resource_root_for(exe: &Path) -> Option<PathBuf> {
     }
 }
 
-/// A macOS application bundle without one helper app the runtime can start.
+/// Why a macOS application bundle has no single helper app the runtime can
+/// start.
 #[cfg(any(target_os = "macos", test))]
 #[derive(Debug, thiserror::Error)]
 #[error("{} in {}", helpers_found(.found), .frameworks.display())]
 pub struct NoSingleHelper {
-    /// The bundle's `Contents/Frameworks`.
+    /// Bundle's `Contents/Frameworks`.
     pub frameworks: PathBuf,
 
-    /// Helper executables found there, none or several.
+    /// Helper executables found there (none or several).
     pub found: Vec<PathBuf>,
 }
 
-/// Says what `found` holds for [`NoSingleHelper`]'s message.
+/// Returns what `found` holds as text for [`NoSingleHelper`]'s message.
 #[cfg(any(target_os = "macos", test))]
 fn helpers_found(found: &[PathBuf]) -> String {
     if found.is_empty() {
@@ -104,8 +105,9 @@ fn helpers_found(found: &[PathBuf]) -> String {
 }
 
 /// Returns the helper executable of the macOS application bundle `exe`
-/// belongs to, the one `<name> Helper.app` in its `Contents/Frameworks`
-/// whatever the bundle is named. `None` outside an application bundle.
+/// belongs to. It is the one `<name> Helper.app` in the bundle's
+/// `Contents/Frameworks` whatever the bundle is named. `None` outside an
+/// application bundle.
 #[cfg(any(target_os = "macos", test))]
 pub fn bundled_helper_path_for(exe: &Path) -> Result<Option<PathBuf>, NoSingleHelper> {
     let Some(contents) = app_bundle_contents(exe) else {
@@ -127,8 +129,8 @@ pub fn bundled_helper_path_for(exe: &Path) -> Result<Option<PathBuf>, NoSingleHe
     }
 }
 
-/// Returns the executable of `app` when it is a bundle's main helper,
-/// `<name> Helper.app/Contents/MacOS/<name> Helper`. Chromium derives the
+/// Returns the executable of `app` when it is a bundle's main helper
+/// (`<name> Helper.app/Contents/MacOS/<name> Helper`). Chromium derives the
 /// other helpers (`<name> Helper (GPU).app` and the rest) from its path.
 #[cfg(any(target_os = "macos", test))]
 fn helper_executable(app: &Path) -> Option<PathBuf> {
@@ -140,21 +142,22 @@ fn helper_executable(app: &Path) -> Option<PathBuf> {
     exe.is_file().then_some(exe)
 }
 
-/// The file `kurogane bundle` and the sandbox's staged run leave beside a
+/// File that `kurogane bundle` and the sandbox's staged run leave beside a
 /// bundle's executable. Such an application runs the Chromium runtime and
 /// resources inside its bundle and no other.
 pub const BUNDLE_MARKER: &str = "kurogane-bundle";
 
-/// The directory of `exe` when [`BUNDLE_MARKER`] marks it as a bundle's.
+/// Returns the directory of `exe` when [`BUNDLE_MARKER`] marks it as a
+/// bundle's.
 fn marked_bundle_dir(exe: &Path) -> Option<&Path> {
     exe.parent().filter(|dir| dir.join(BUNDLE_MARKER).is_file())
 }
 
-/// The Chromium runtime of the bundle `exe` belongs to, whether or not it is
-/// still in place, or `None` when `exe` belongs to no bundle.
+/// Returns the Chromium runtime of the bundle `exe` belongs to whether or not
+/// it is still in place. `None` when `exe` belongs to no bundle.
 ///
-/// A bundle is a directory marked with [`BUNDLE_MARKER`] beside the
-/// executable, or a macOS application bundle.
+/// A bundle is a macOS application bundle or a directory marked with
+/// [`BUNDLE_MARKER`] beside the executable.
 pub fn bundle_cef_root_for(exe: &Path) -> Option<PathBuf> {
     #[cfg(target_os = "macos")]
     {
@@ -174,8 +177,8 @@ pub fn bundle_cef_root_for(exe: &Path) -> Option<PathBuf> {
     }
 }
 
-/// The Chromium runtime of the bundle the running executable belongs to,
-/// whether or not it is still in place; a bundle runs it and no other.
+/// Returns the Chromium runtime of the bundle the running executable belongs
+/// to whether or not it is still in place. A bundle runs it and no other.
 pub fn bundle_cef_root() -> std::io::Result<Option<PathBuf>> {
     Ok(bundle_cef_root_for(&std::env::current_exe()?))
 }
@@ -387,7 +390,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join(BUNDLE_MARKER), b"").unwrap();
 
-        // The runtime itself may be gone: the marker alone decides
+        // The runtime itself may be gone; the marker alone decides
         let expected = if cfg!(target_os = "linux") {
             dir.path().join("cef")
         } else {

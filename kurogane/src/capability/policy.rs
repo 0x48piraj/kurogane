@@ -3,8 +3,8 @@
 //! [`FsAccess`] grants native filesystem operations. The command ACL is a
 //! separate layer and never grants or revokes an [`FsAccess`] bit.
 //!
-//! Each [`FsCommand`] performs exactly one filesystem operation with the
-//! required capability enforced by `authorized.rs`:
+//! Each [`FsCommand`] performs exactly one filesystem operation and
+//! `authorized.rs` checks the capability it requires:
 //!
 //! ```text
 //! fs.read_file    READ
@@ -34,24 +34,24 @@ pub struct FsAccess(u8);
 impl FsAccess {
     /// No native filesystem capability.
     pub const NONE: FsAccess = FsAccess(0);
-    /// Read a regular file's contents.
+    /// Reading a regular file's contents.
     pub const READ: FsAccess = FsAccess(1 << 0);
-    /// Read metadata (`exists` / `size`), never contents.
+    /// Reading metadata (`exists` and `size`) but never contents.
     pub const METADATA: FsAccess = FsAccess(1 << 1);
-    /// Enumerate a directory under the strict visibility policy.
+    /// Enumerating a directory under the strict visibility policy.
     pub const LIST: FsAccess = FsAccess(1 << 2);
-    /// Replace the contents of an existing file.
+    /// Replacing the contents of an existing file.
     pub const WRITE: FsAccess = FsAccess(1 << 3);
-    /// Create new files and directories.
+    /// Creating new files and directories.
     pub const CREATE: FsAccess = FsAccess(1 << 4);
-    /// Remove files and empty directories.
+    /// Removing files and empty directories.
     pub const DELETE: FsAccess = FsAccess(1 << 5);
-    /// Rename or move entries.
+    /// Renaming or moving entries.
     pub const RENAME: FsAccess = FsAccess(1 << 6);
     /// Every capability.
     pub const ALL: FsAccess = FsAccess(0x7F);
 
-    /// Returns true when every bit of `other` is present.
+    /// Returns whether every bit of `other` is present.
     pub const fn contains(self, other: FsAccess) -> bool {
         self.0 & other.0 == other.0
     }
@@ -61,12 +61,12 @@ impl FsAccess {
         FsAccess(self.0 | other.0)
     }
 
-    /// The capabilities of `self` that `other` lacks.
+    /// Returns the capabilities of `self` that `other` lacks.
     pub(crate) const fn without(self, other: FsAccess) -> FsAccess {
         FsAccess(self.0 & !other.0)
     }
 
-    /// Whether no capability is set.
+    /// Returns whether no capability is set.
     pub(crate) const fn is_empty(self) -> bool {
         self.0 == 0
     }
@@ -114,7 +114,7 @@ impl fmt::Debug for FsAccess {
     }
 }
 
-/// The `fs.*` command surface. The only place command names are spelled.
+/// `fs.*` command surface. Command names are spelled only here.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum FsCommand {
     ReadFile,
@@ -143,9 +143,9 @@ impl FsCommand {
         FsCommand::RenameFile,
     ];
 
-    /// Whether an origin holding `access` could perform this command on some
-    /// path. A necessary condition only, checked before a request is queued;
-    /// the operation still authorizes its paths in full.
+    /// Returns whether an origin holding `access` could perform this command
+    /// on some path. The check is a necessary condition only and runs before a
+    /// request is queued; the operation still authorizes its paths in full.
     pub(crate) const fn admits(self, access: FsAccess) -> bool {
         match self {
             FsCommand::ReadFile => access.contains(FsAccess::READ),
@@ -161,7 +161,7 @@ impl FsCommand {
         }
     }
 
-    /// The IPC command name.
+    /// IPC command name.
     pub(crate) const fn name(self) -> &'static str {
         match self {
             FsCommand::ReadFile => "fs.read_file",

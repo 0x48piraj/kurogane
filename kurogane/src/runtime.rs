@@ -22,9 +22,9 @@ use tracing::{debug, warn};
 
 struct RuntimeLayout {
     cef_root: std::path::PathBuf,
-    /// The profile CEF keeps (`cache_path`, `root_cache_path`)
+    /// Profile CEF keeps (`cache_path` and `root_cache_path`).
     profile_dir: std::path::PathBuf,
-    /// The executable CEF starts helper processes from, when it is named.
+    /// Executable CEF starts helper processes from when it is named.
     subprocess: Option<std::path::PathBuf>,
 }
 
@@ -57,12 +57,12 @@ fn resolve_layout(
     })
 }
 
-/// Names the application's profile.
+/// Returns the name of the application's profile.
 ///
-/// The name is the identity given to [`App::profile_id`](crate::App::profile_id),
-/// or else the executable's, which `kurogane run`, bundles and the sandbox
-/// bootstrap all share and which survives the application moving or being
-/// updated. CEF runs one instance per profile. The name also decides which
+/// The name is the identity given to [`App::profile_id`](crate::App::profile_id)
+/// or else the executable's. `kurogane run`, bundles and the sandbox bootstrap
+/// all share the executable's name; it survives the application moving or
+/// being updated. CEF runs one instance per profile. The name also decides which
 /// launches hand over to a running instance. Debug builds keep a profile of
 /// their own; a development run never hands its launch to an installed copy.
 fn profile_name(profile_id: Option<String>, exe: &std::path::Path) -> String {
@@ -80,8 +80,8 @@ fn profile_name(profile_id: Option<String>, exe: &std::path::Path) -> String {
     }
 }
 
-/// Finds the application's CEF, its bundle's (which it runs and no other),
-/// else the one tanso finds beside the executable, in `CEF_PATH` or in the
+/// Finds the application's CEF. A bundle runs its own CEF and no other.
+/// Otherwise tanso finds one beside the executable, in `CEF_PATH` or in the
 /// shared installation of the CEF version it was built against.
 fn locate_cef() -> Result<(std::path::PathBuf, CefLocation), RuntimeError> {
     if let Some(root) = bundle_cef_root().map_err(RuntimeError::ExecutableUnavailable)? {
@@ -99,11 +99,11 @@ fn locate_cef() -> Result<(std::path::PathBuf, CefLocation), RuntimeError> {
     Ok((found.path, location))
 }
 
-/// Loads libcef from the runtime the application resolves, before any other
-/// call into CEF. The executables `kurogane bundle` builds for macOS link
-/// their framework at launch, which loading takes as it is. macOS loads it in
-/// `init_ns_app`, after a sandboxed helper enters its sandbox. Returns the
-/// runtime's directory, canonical.
+/// Loads libcef from the runtime the application resolves before any other
+/// call into CEF. The macOS executables `kurogane bundle` builds link their
+/// framework at launch; loading takes it as it is. On macOS `init_ns_app`
+/// loads it after a sandboxed helper enters its sandbox. Returns the
+/// runtime's canonical directory.
 pub(crate) fn load_libcef() -> Result<std::path::PathBuf, RuntimeError> {
     let (root, location) = locate_cef()?;
     let invalid =
@@ -113,7 +113,7 @@ pub(crate) fn load_libcef() -> Result<std::path::PathBuf, RuntimeError> {
             source,
         };
     validate_cef_runtime(&root).map_err(|e| invalid(Box::new(e)))?;
-    // Its own DLLs load from its directory, which takes an absolute path
+    // Its own DLLs load from its directory; that takes an absolute path
     let libcef =
         std::path::absolute(root.join(sys::LIBCEF_FILE)).map_err(|e| invalid(Box::new(e)))?;
 
@@ -152,7 +152,7 @@ fn cef_not_found(error: sys::FindError) -> RuntimeError {
 /// Windows names none. CEF reads any value there as "the helpers are a
 /// separate executable". Its Windows sandbox does not support that and CEF
 /// turns the sandbox off without saying so. Helpers relaunch this executable
-/// either way, which is what the setting would have named.
+/// either way. That is what the setting would have named.
 #[cfg(target_os = "windows")]
 fn subprocess_path(_exe: &std::path::Path) -> Result<Option<std::path::PathBuf>, RuntimeError> {
     Ok(None)
@@ -185,15 +185,15 @@ fn build_settings(
     sandbox: SandboxMode,
     offscreen: bool,
 ) -> Settings {
-    // Use a persistent profile instead of CEF's default incognito mode
-    // This enables cookies, storage APIs and service workers
+    // A persistent profile instead of CEF's default incognito mode enables
+    // cookies, storage APIs and service workers
     let mut settings = Settings {
         external_message_pump: external_message_pump.into(),
         cache_path: cef_path(&layout.profile_dir),
         root_cache_path: cef_path(&layout.profile_dir),
-        // Off, so CEF starts each run without the last session's windows.
-        // Chrome keeps session cookies only by restoring those, stale after
-        // an unclean exit
+        // Off so CEF starts each run without the last session's windows.
+        // Chrome keeps session cookies only by restoring those; they are
+        // stale after an unclean exit
         persist_session_cookies: 0,
         no_sandbox: crate::sandbox::cef_no_sandbox(sandbox),
         windowless_rendering_enabled: offscreen.into(),
@@ -228,7 +228,7 @@ fn cef_path(path: &std::path::Path) -> CefString {
 }
 
 /// Returns whether this process is Chromium's browser process rather than
-/// one of its helper processes (renderer, GPU, utility) which run this same
+/// one of its helper processes (renderer, GPU or utility) which run this same
 /// binary again with a `--type=` argument.
 ///
 /// Code before [`App::run`](crate::App::run) runs in every process. Use this
@@ -236,7 +236,7 @@ fn cef_path(path: &std::path::Path) -> CefString {
 ///
 /// ```no_run
 /// if kurogane::is_browser_process() {
-///     // create files, print, open sockets; once, not once per helper
+///     // Create files, print or open sockets once rather than once per helper
 /// }
 /// kurogane::App::new("content").run_or_exit();
 /// ```
@@ -244,7 +244,8 @@ pub fn is_browser_process() -> bool {
     browser_process_from_args(std::env::args_os())
 }
 
-/// Returns whether the arguments identify a subprocess.
+/// Returns whether `args` identify the browser process rather than a
+/// subprocess.
 fn browser_process_from_args<I, S>(args: I) -> bool
 where
     I: IntoIterator<Item = S>,
@@ -273,14 +274,15 @@ fn execute_subprocesses(args: &Args, app: &mut App, sandbox_info: *mut u8) {
     debug!("Continuing as browser process");
 }
 
-/// Closes every browser on Ctrl+C, as closing the windows by hand would.
+/// Installs a Ctrl+C handler that closes every browser as closing the
+/// windows by hand would.
 ///
 /// ctrlc keeps the handler until the process exits. The handler holds the
 /// runtime weakly and keeps no application state alive once it has ended.
 fn install_ctrlc_handler(app: &AppHandle) {
     let runtime = app.downgrade();
-    // ctrlc runs the handler on its one "ctrl-c" thread, one signal at a
-    // time, so a plain flag is enough
+    // ctrlc runs the handler on its one "ctrl-c" thread one signal at a
+    // time; a plain flag is enough
     let mut quitting = false;
 
     let installed = ctrlc::set_handler(move || {
@@ -294,7 +296,7 @@ fn install_ctrlc_handler(app: &AppHandle) {
 
         debug!("Scheduling browser shutdown on UI thread");
 
-        // Unload handlers still run, as for a window closed by hand; nothing
+        // Unload handlers still run as for a window closed by hand; nothing
         // to close once the application has ended
         if let Some(app) = AppHandle::upgrade(&runtime) {
             app.request(Close::Everything { force: false });
@@ -302,24 +304,24 @@ fn install_ctrlc_handler(app: &AppHandle) {
     });
 
     // A host that installed its own handler keeps it; the app still closes
-    // normally, only not on Ctrl+C
+    // normally but not on Ctrl+C
     if let Err(err) = installed {
         warn!("Ctrl+C will not close the app: {err}");
     }
 }
 
-/// Closes all browsers, then any remaining Views windows. UI thread only.
+/// Closes all browsers and then any remaining Views windows. UI thread only.
 ///
-/// Shutdown completes from the last browser's `OnBeforeClose` callback. If
-/// there are no browsers or windows, it completes immediately. A window whose
-/// browser is still being created remains open for this purpose.
+/// Shutdown completes from the last browser's `OnBeforeClose` callback. It
+/// completes immediately without browsers or windows. A window whose browser
+/// is still being created remains open for this purpose.
 ///
 /// `force` uses `CloseBrowser(true)`. It also closes unlinked Views windows
-/// directly, whose browser is not created yet or has closed; linked windows
-/// close with their browser.
+/// directly (those whose browser is not created yet or has closed); linked
+/// windows close with their browser.
 ///
-/// A forced close cannot be cancelled. No browser can outlive shutdown.
-/// Cancellable closes provide no equivalent signal from CEF.
+/// A forced close cannot be canceled. No browser can outlive shutdown.
+/// Cancelable closes provide no equivalent signal from CEF.
 fn close_all(app: &AppHandle, force: bool) {
     if force {
         app.services.ending.store(true, Ordering::Release);
@@ -332,12 +334,12 @@ fn close_all(app: &AppHandle, force: bool) {
         return;
     }
 
-    // Close all browsers first; in Views mode this cascades to close their parent windows
+    // Close all browsers first; in Views mode this cascades to close their parent windows.
     // Embedded mode has no Views windows
     close_browsers(app, force);
 
-    // In a forced close, linked windows close with their browser. Close only
-    // unlinked windows directly.
+    // In a forced close linked windows close with their browser. Close only
+    // unlinked windows directly
     let windows = {
         let reg = app.registry();
         if force {
@@ -362,8 +364,8 @@ fn close_windows(windows: Vec<Window>) {
 /// Asks every live browser to close. UI thread only; [`AppHandle::request`]
 /// brings it there.
 ///
-/// A forced close of every open browser begins application shutdown, like
-/// [`AppHandle::shutdown`]. Refer [`close_all`].
+/// A forced close of every open browser begins application shutdown like
+/// [`AppHandle::shutdown`]. See [`close_all`].
 fn close_browsers(app: &AppHandle, force: bool) {
     let browsers: Vec<Browser> = {
         let reg = app.registry();
@@ -387,9 +389,9 @@ fn close_browsers(app: &AppHandle, force: bool) {
 /// What a close request closes.
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum Close {
-    /// Every browser, then the windows `close_all` closes directly. The last
-    /// `OnBeforeClose` ends the application, or the request itself when
-    /// nothing is open.
+    /// Every browser and then the windows `close_all` closes directly. The
+    /// last `OnBeforeClose` ends the application; the request itself ends it
+    /// when nothing is open.
     Everything { force: bool },
     /// Every browser; `force` skips the pages' unload handlers. With none
     /// open it closes as `Everything` does.
@@ -406,7 +408,7 @@ wrap_task! {
 
     impl Task {
         fn execute(&self) {
-            // CEF runs this on its UI thread, so request acts at once, once it
+            // CEF runs this on its UI thread; request acts at once after it
             // has checked again that CEF has not begun shutting down since
             self.app.request(self.what);
         }
@@ -426,7 +428,8 @@ fn close(app: &AppHandle, what: Close) {
             }
         }
         Close::Windows => {
-            // The guard ends with the statement: Window::close runs CanClose
+            // The guard ends with the statement because Window::close runs
+            // CanClose
             let windows = app.registry().windows.all();
             close_windows(windows);
         }
@@ -434,40 +437,41 @@ fn close(app: &AppHandle, what: Close) {
 }
 
 /// What the running application shares between CEF's callbacks, tasks and
-/// the application's handles, which hold it through an [`AppHandle`]. The
-/// Ctrl+C handler and the macOS `terminate:` override last as long as the
-/// process. They hold it weakly; it goes with the last handle.
+/// the application's handles. The handles hold it through an [`AppHandle`].
+/// The Ctrl+C handler and the macOS `terminate:` override last as long as
+/// the process. They hold it weakly; it goes with the last handle.
 pub(crate) struct RuntimeServices {
     router: IpcRouter,
     registry: Mutex<Registry>,
-    /// The thread that initialized CEF. It is CEF's UI thread since Kurogane
-    /// never sets `multi_threaded_message_loop`
+    /// Thread that initialized CEF. It is CEF's UI thread because Kurogane
+    /// never sets `multi_threaded_message_loop`.
     ui_thread: std::thread::ThreadId,
-    /// AppInstance::run is inside CEF's message loop, the only loop Kurogane
-    /// may quit. Only the UI thread reads and writes it
+    /// Whether AppInstance::run is inside CEF's message loop (the only loop
+    /// Kurogane may quit). Only the UI thread reads and writes it.
     in_run_loop: AtomicBool,
-    /// Every browser has closed, set by the final [`OnBeforeClose`].
+    /// Whether every browser has closed. The final `OnBeforeClose` sets it.
     ended: AtomicBool,
-    /// A mandatory end has begun
+    /// Whether a mandatory end has begun.
     ending: AtomicBool,
-    /// Set when AppInstance::shutdown begins
+    /// Whether AppInstance::shutdown has begun.
     cef_shut_down: AtomicBool,
-    /// Whether the renderers run in Chromium's sandbox, which decides
-    /// whether the browser copies their shared memory
+    /// Whether the renderers run in Chromium's sandbox. That decides whether
+    /// the browser copies their shared memory.
     renderer_sandbox: RendererSandbox,
-    /// The application's hooks, held by the spec; see [`crate::hooks`]
+    /// Application's hooks the spec holds; see [`crate::hooks`].
     hooks: Weak<Hooks>,
-    /// What the system shows of every window Kurogane opens
+    /// What the system shows of every window Kurogane opens.
     identity: WindowIdentity,
-    /// CEF renders windowless browsers (App::offscreen)
+    /// Whether CEF renders windowless browsers (App::offscreen).
     offscreen: bool,
-    /// GPU of the frame rings (App::gpu_frames)
+    /// GPU of the frame rings (App::gpu_frames) found as the browser process
+    /// started.
     #[cfg(feature = "gpu-frames")]
-    gpu_frames: Option<crate::GpuChoice>,
+    gpu_adapter: Option<Result<crate::GpuAdapter, crate::GpuFramesError>>,
 }
 
 impl RuntimeServices {
-    /// Services with nothing open, whose UI thread is `ui_thread`.
+    /// Services with nothing open on the UI thread `ui_thread`.
     fn new(
         router: IpcRouter,
         ui_thread: std::thread::ThreadId,
@@ -475,7 +479,9 @@ impl RuntimeServices {
         hooks: Weak<Hooks>,
         identity: WindowIdentity,
         offscreen: bool,
-        #[cfg(feature = "gpu-frames")] gpu_frames: Option<crate::GpuChoice>,
+        #[cfg(feature = "gpu-frames")] gpu_adapter: Option<
+            Result<crate::GpuAdapter, crate::GpuFramesError>,
+        >,
     ) -> Self {
         Self {
             router,
@@ -490,18 +496,18 @@ impl RuntimeServices {
             identity,
             offscreen,
             #[cfg(feature = "gpu-frames")]
-            gpu_frames,
+            gpu_adapter,
         }
     }
 }
 
-/// A browser's place inside its parent window, for
+/// A browser's place inside its parent window for
 /// [`AppInstance::create_child_browser`] and [`BrowserHandle::set_bounds`].
-/// It is a position and a size in that window's own coordinates, which CEF
-/// applies unconverted. Pixels from the top-left of the client area on
-/// Windows and X11; on macOS, points in the parent `NSView`, whose origin is
-/// its top-left corner when the view is flipped (winit's is) and its
-/// bottom-left corner otherwise.
+/// It is a position and a size in that window's own coordinates; CEF applies
+/// them unconverted. On Windows and X11 they are pixels from the top-left of
+/// the client area. On macOS they are points in the parent `NSView`. Its
+/// origin is its top-left corner when the view is flipped (winit's is) and
+/// its bottom-left corner otherwise.
 ///
 /// A window's place on the screen is a
 /// [`WindowPlacement`](crate::WindowPlacement).
@@ -520,19 +526,19 @@ pub struct BrowserBounds {
 /// # Threads
 ///
 /// Usable from any thread. Queries copy what is open under a short lock.
-/// A broadcast sends to its subscribers on the calling thread, which CEF
-/// allows for frames in the browser process. Closing and ending run on CEF's
+/// A broadcast sends to its subscribers on the calling thread; CEF allows
+/// that for frames in the browser process. Closing and ending run on CEF's
 /// UI thread. They run at once when called there and are posted there
 /// otherwise.
 ///
-/// Once [`AppInstance::shutdown`] has begun, calls that would reach CEF do
-/// nothing, since CEF takes no call after it has shut down.
+/// Calls that would reach CEF do nothing once [`AppInstance::shutdown`] has
+/// begun because CEF takes no call after it has shut down.
 #[derive(Clone)]
 pub struct AppHandle {
     services: Arc<RuntimeServices>,
 }
 
-// Send and Sync come from the fields: this stops compiling if a field of
+// Send and Sync come from the fields; this stops compiling if a field of
 // either handle is not both
 const _: () = {
     const fn assert_send_sync<T: Send + Sync>() {}
@@ -541,19 +547,19 @@ const _: () = {
 };
 
 impl AppHandle {
-    /// The open browsers and windows.
+    /// Open browsers and windows.
     ///
     /// Only the UI thread changes them; any thread may read them. Copy out
     /// what is needed and let the guard go before any CEF call that can run
     /// Kurogane's callbacks (creating a browser or a window, adding a
     /// browser's view to a window or closing either). CEF may run those
     /// callbacks on this thread before the call returns. They take this lock
-    /// again, which deadlocks or panics. No other Kurogane lock is taken
+    /// again; that deadlocks or panics. No other Kurogane lock is taken
     /// while the guard is held.
     ///
     /// A poisoned lock is recovered rather than turned into another panic. A
-    /// panic under the guard can come only from a debug line, never from the
-    /// middle of a map update. The maps stay usable.
+    /// panic under the guard can come only from a debug line and never from
+    /// the middle of a map update. The maps stay usable.
     pub(crate) fn registry(&self) -> MutexGuard<'_, Registry> {
         self.services
             .registry
@@ -561,7 +567,7 @@ impl AppHandle {
             .unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// The IPC router.
+    /// IPC router.
     pub(crate) fn router(&self) -> &IpcRouter {
         &self.services.router
     }
@@ -576,43 +582,47 @@ impl AppHandle {
         &self.services.identity
     }
 
-    /// Returns whether CEF renders windowless browsers (App::offscreen).
+    /// Whether CEF renders windowless browsers (App::offscreen).
     pub(crate) fn offscreen_enabled(&self) -> bool {
         self.services.offscreen
     }
 
-    /// Returns the GPU the application asked for its frame rings
-    /// (App::gpu_frames).
+    /// Returns the GPU of the frame rings as the application found it at its
+    /// start.
     #[cfg(feature = "gpu-frames")]
-    pub(crate) fn gpu_frames_choice(&self) -> Option<crate::GpuChoice> {
-        self.services.gpu_frames
+    pub(crate) fn gpu_frames_adapter(&self) -> Result<crate::GpuAdapter, RuntimeError> {
+        match &self.services.gpu_adapter {
+            None => Err(RuntimeError::GpuFramesNotEnabled),
+            Some(found) => found.clone().map_err(RuntimeError::GpuFramesUnavailable),
+        }
     }
 
-    /// Returns whether a mandatory end has begun, after which no browser may
-    /// open. That end is a forced close of every browser (see [`close_all`])
-    /// or [`AppInstance::shutdown`], after which nothing may reach CEF at all.
+    /// Returns whether a mandatory end has begun. No browser may open after
+    /// it. That end is a forced close of every browser (see [`close_all`]) or
+    /// [`AppInstance::shutdown`]; nothing may reach CEF at all after the
+    /// latter.
     pub(crate) fn is_ending(&self) -> bool {
         self.services.ending.load(Ordering::Acquire) || self.cef_is_down()
     }
 
-    /// The application's hooks, none once CEF has released them.
+    /// Application's hooks; none once CEF has released them.
     pub(crate) fn hooks(&self) -> Option<Arc<Hooks>> {
         self.services.hooks.upgrade()
     }
 
-    /// The origin of the application's start page.
+    /// Origin of the application's start page.
     pub(crate) fn app_origin(&self) -> &Origin {
         self.services.router.app_origin()
     }
 
-    /// The runtime held weakly, for what lasts as long as the process (the
-    /// Ctrl+C handler and the macOS `terminate:` override).
+    /// Returns the runtime held weakly for what lasts as long as the process
+    /// (the Ctrl+C handler and the macOS `terminate:` override).
     pub(crate) fn downgrade(&self) -> Weak<RuntimeServices> {
         Arc::downgrade(&self.services)
     }
 
-    /// The handle of a runtime held weakly, while anything else still holds
-    /// it.
+    /// Returns the handle of a runtime held weakly while anything else still
+    /// holds it.
     pub(crate) fn upgrade(runtime: &Weak<RuntimeServices>) -> Option<Self> {
         runtime.upgrade().map(|services| Self { services })
     }
@@ -630,30 +640,30 @@ impl AppHandle {
         }
     }
 
-    /// Returns whether this is CEF's UI thread, the thread that ran
-    /// CefInitialize (Kurogane never sets `multi_threaded_message_loop`,
-    /// cef_types.h:1753-1755). Compares thread ids and asks CEF nothing. The
+    /// Returns whether this is CEF's UI thread (the thread that ran
+    /// CefInitialize). Kurogane never sets `multi_threaded_message_loop`
+    /// (cef_types.h:1753-1755). Compares thread ids and asks CEF nothing. The
     /// answer holds before CefInitialize and after CefShutdown alike.
     pub(crate) fn on_ui_thread(&self) -> bool {
         std::thread::current().id() == self.services.ui_thread
     }
 
-    /// Returns true once `AppInstance::shutdown` has begun, after which
-    /// nothing may reach CEF (cef_app.h:97-103). Asks CEF nothing.
+    /// Whether `AppInstance::shutdown` has begun. Nothing may reach CEF after
+    /// that (cef_app.h:97-103). Asks CEF nothing.
     ///
     /// A call on another thread can read false just before the flag is set
     /// and reach CEF while CefShutdown runs. Only a lock held across every
     /// CEF call would close that gap. CEF calls back into Kurogane on the
-    /// same thread. When every browser has closed first, as CEF requires,
-    /// such a call can only be the post of a close request. A post that races
-    /// CefShutdown is outside CEF's contract; if it runs, CloseTask checks
-    /// this flag again.
+    /// same thread. Such a call can only be the post of a close request when
+    /// every browser has closed first as CEF requires. A post that races
+    /// CefShutdown is outside CEF's contract; CloseTask checks this flag
+    /// again if it runs.
     pub(crate) fn cef_is_down(&self) -> bool {
         self.services.cef_shut_down.load(Ordering::Acquire)
     }
 
     /// Closes `what` on CEF's UI thread. Runs at once when called there and
-    /// is posted there otherwise, as cefsimple's CloseAllBrowsers does. Does
+    /// is posted there otherwise as cefsimple's CloseAllBrowsers does. Does
     /// nothing once CEF has begun shutting down.
     pub(crate) fn request(&self, what: Close) {
         if self.cef_is_down() {
@@ -662,7 +672,7 @@ impl AppHandle {
             close(self, what);
         } else {
             let mut task = CloseTask::new(self.clone(), what);
-            if post_task(ThreadId::UI, &mut task) == 0 {
+            if !crate::pump::post_ui(&mut task) {
                 debug!("CEF refused {what:?}; it did not run");
             }
         }
@@ -675,12 +685,13 @@ impl AppHandle {
     /// for the browsers to close. Does nothing once [`AppInstance::shutdown`]
     /// has begun.
     ///
-    /// This end cannot be cancelled and no browser may open after it begins.
-    /// Popups are refused, [`AppInstance::create_window`] and
-    /// [`AppInstance::create_child_browser`] return [`RuntimeError::ShuttingDown`]
-    /// and any browser CEF is already creating is closed as it appears. No
-    /// context menu opens either, not even the one whose
-    /// [`App::on_context_menu`](crate::App::on_context_menu) hook began the end.
+    /// This end cannot be canceled and no browser may open after it begins.
+    /// Popups are refused. [`AppInstance::create_window`] and
+    /// [`AppInstance::create_child_browser`] return
+    /// [`RuntimeError::ShuttingDown`]. Any browser CEF is already creating is
+    /// closed as it appears. No context menu opens either. That includes the
+    /// one whose [`App::on_context_menu`](crate::App::on_context_menu) hook
+    /// began the end.
     pub fn shutdown(&self) {
         debug!("AppHandle::shutdown: closing every browser");
         self.request(Close::Everything { force: true });
@@ -688,17 +699,30 @@ impl AppHandle {
 
     /// Returns whether the application has ended.
     ///
-    /// Becomes true once the last browser has closed, whatever closed it (its
-    /// window, [`AppHandle::shutdown`], [`AppHandle::close_all_browsers`],
-    /// Ctrl+C or macOS asking the application to quit). Any of the others
-    /// that finds nothing open ends it at once. Also true once [`AppInstance::shutdown`] has begun. An
+    /// Becomes true once the last browser has closed regardless of what
+    /// closed it (its window, [`AppHandle::shutdown`],
+    /// [`AppHandle::close_all_browsers`], Ctrl+C or macOS asking the
+    /// application to quit). Any of the others that finds nothing open ends
+    /// it at once. Also true once [`AppInstance::shutdown`] has begun. An
     /// application that pumps CEF itself keeps pumping until then.
     pub fn should_shutdown(&self) -> bool {
         self.services.ended.load(Ordering::Acquire)
             || self.services.cef_shut_down.load(Ordering::Acquire)
     }
 
-    /// Broadcast bytes to all renderers subscribed to event.
+    /// Pumps CEF as [`AppInstance::pump`] does for a window procedure or a
+    /// modal loop on CEF's UI thread that holds no `AppInstance`. Returns
+    /// whether it pumped. It does not pump off the UI thread, inside another
+    /// pump, under [`App::run`](crate::App::run)'s own loop or once
+    /// [`AppInstance::shutdown`] has begun.
+    pub fn pump(&self) -> bool {
+        self.on_ui_thread()
+            && !self.services.in_run_loop.load(Ordering::Relaxed)
+            && !self.cef_is_down()
+            && crate::pump::pump()
+    }
+
+    /// Broadcasts bytes to all renderers subscribed to `event`.
     ///
     /// A page's `kurogane.on` callback receives them as an `ArrayBuffer`. The
     /// event is delivered asynchronously to every active subscription for the
@@ -709,7 +733,8 @@ impl AppHandle {
         self.broadcast_payload(event, data, PAYLOAD_BINARY);
     }
 
-    /// Broadcast a JSON-serializable event to all renderers subscribed to event.
+    /// Broadcasts a JSON-serializable event to all renderers subscribed to
+    /// `event`.
     ///
     /// The value is serialized to JSON. A page's `kurogane.on` callback receives
     /// the JSON text as a string. This is the preferred way to emit structured
@@ -729,17 +754,17 @@ impl AppHandle {
         self.router().event.broadcast(event, data, payload_kind);
     }
 
-    /// Number of currently live browser instances.
+    /// Returns the number of currently live browser instances.
     pub fn browser_count(&self) -> usize {
         self.registry().browsers.count()
     }
 
-    /// Number of currently open windows.
+    /// Returns the number of currently open windows.
     pub fn window_count(&self) -> usize {
         self.registry().windows.count()
     }
 
-    /// IDs of all open windows.
+    /// Returns the IDs of all open windows.
     pub fn window_ids(&self) -> Vec<WindowId> {
         let reg = self.registry();
         reg.windows.iter().map(|(id, _)| *id).collect()
@@ -763,7 +788,7 @@ impl AppHandle {
     /// A call from another thread is posted to the UI thread. Does nothing
     /// once [`AppInstance::shutdown`] has begun.
     ///
-    /// A call that finds no browser open ends the application at once, as
+    /// A call that finds no browser open ends the application at once as
     /// [`AppHandle::shutdown`] does.
     ///
     /// With `force` no page can cancel the close. A call that finds a browser
@@ -774,25 +799,26 @@ impl AppHandle {
         self.request(Close::Browsers { force });
     }
 
-    /// Looks up the window that hosts a given browser.
+    /// Returns the window that hosts browser `browser_id`.
     ///
-    /// None once the browser has closed, even while CEF is still closing
-    /// its window.
+    /// None once the browser has closed. That holds while CEF is still
+    /// closing its window.
     pub fn find_window_by_browser(&self, browser_id: BrowserId) -> Option<WindowId> {
         self.registry().windows.window_id_for_browser(browser_id)
     }
 
-    /// Looks up the open window named `name`
+    /// Returns the open window named `name`
     /// ([`WindowOptions::name`](crate::WindowOptions::name)).
     ///
     /// None once its close has been reported
-    /// ([`App::on_window_closing`](crate::App::on_window_closing)), even
-    /// while CEF is still closing it. The name is then free for a new window.
+    /// ([`App::on_window_closing`](crate::App::on_window_closing)). That
+    /// holds while CEF is still closing it. The name is then free for a new
+    /// window.
     pub fn find_window_by_name(&self, name: &str) -> Option<WindowId> {
         self.registry().windows.window_named(name)
     }
 
-    /// Metadata for all live browsers.
+    /// Returns the metadata of all live browsers.
     pub fn browsers(&self) -> Vec<(BrowserId, BrowserMetadata)> {
         let reg = self.registry();
         reg.browsers
@@ -801,7 +827,7 @@ impl AppHandle {
             .collect()
     }
 
-    /// Metadata for all open windows.
+    /// Returns the metadata of all open windows.
     pub fn windows(&self) -> Vec<(WindowId, WindowMetadata)> {
         let reg = self.registry();
         reg.windows
@@ -810,22 +836,22 @@ impl AppHandle {
             .collect()
     }
 
-    /// Parent of a given browser.
+    /// Returns the parent of browser `id`.
     pub fn browser_parent(&self, id: BrowserId) -> Option<BrowserId> {
         self.registry().browsers.browser_parent(id)
     }
 
-    /// Opener of a given browser.
+    /// Returns the opener of browser `id`.
     pub fn browser_opener(&self, id: BrowserId) -> Option<BrowserId> {
         self.registry().browsers.browser_opener(id)
     }
 
-    /// All children of the given parent browser.
+    /// Returns all children of browser `id`.
     pub fn children_of(&self, id: BrowserId) -> Vec<BrowserId> {
         self.registry().browsers.children_of(id)
     }
 
-    /// Browser hosted in the given window.
+    /// Returns the browser hosted in window `id`.
     ///
     /// None until the window's browser has been created and once it has
     /// closed.
@@ -838,21 +864,21 @@ impl AppHandle {
     /// [`App::on_permission`](crate::App::on_permission) again. Use it after
     /// the application's policy changed or the user took a permission back.
     ///
-    /// Chromium remembers its answers to web sites (http, https), granted
-    /// or denied, in the profile. It forgets them nowhere else. Forgetting
-    /// also takes back a grant the site holds now; its notifications stop.
-    /// Applies to the profile of every open browser, an embedded browser's
-    /// own profile included. A call from another thread is posted to the UI
-    /// thread. Does nothing for the opaque origin, or once
-    /// [`AppInstance::shutdown`] has begun.
+    /// Chromium remembers its answers to web sites (http and https) in the
+    /// profile whether granted or denied. It forgets them nowhere else.
+    /// Forgetting also takes back a grant the site holds now; its
+    /// notifications stop. Applies to the profile of every open browser
+    /// including an embedded browser's own profile. A call from another
+    /// thread is posted to the UI thread. Does nothing for the opaque origin
+    /// or once [`AppInstance::shutdown`] has begun.
     pub fn forget_permissions(&self, origin: &Origin) {
         crate::permissions::forget_on_ui(self, origin);
     }
 
-    /// Creates a BrowserHandle for a registered browser, if it exists.
+    /// Creates a BrowserHandle for the registered browser `id`.
     ///
-    /// Returns None if no browser with the given BrowserId is registered, or
-    /// once [`AppInstance::shutdown`] has begun.
+    /// Returns None when no browser `id` is registered or once
+    /// [`AppInstance::shutdown`] has begun.
     pub fn get_browser_handle(&self, id: BrowserId) -> Option<BrowserHandle> {
         if self.cef_is_down() {
             return None;
@@ -879,8 +905,8 @@ impl AppHandle {
             crate::ipc::RequestResponseSubsystem::new(HashMap::new(), HashMap::new()),
             crate::ipc::EventSubsystem::new(),
             crate::ipc::StreamSubsystem::new(HashMap::new()),
-            // No application origin is associated with a detached handle; only explicitly
-            // permitted names are reachable
+            // No application origin is associated with a detached handle; only names
+            // permitted one by one are reachable
             crate::acl::CommandAcl::new(crate::acl::Origin::OPAQUE),
         );
         Self {
@@ -900,17 +926,17 @@ impl AppHandle {
 
 impl Drop for AppInstance {
     fn drop(&mut self) {
-        // CEF requires shutdown to occur on the same thread that performed initialization
-        // The runtime must remain on its originating UI thread for its entire lifetime
+        // CEF requires shutdown to occur on the same thread that performed initialization.
+        // The runtime must remain on its originating UI thread for its entire lifetime.
         // Do NOT move the runtime to another thread after startup
         self.shutdown();
     }
 }
 
-/// Returns the CEF parent window for `parent` (its HWND on Windows, its
-/// NSView on macOS, its X11 window on Linux via Xlib or XCB). CEF parents a
-/// browser in nothing else. Any other handle is refused, a Wayland surface
-/// included.
+/// Returns `parent` as a CEF parent window (its HWND on Windows, its NSView
+/// on macOS or its X11 window on Linux via Xlib or XCB). CEF parents a
+/// browser in nothing else. Any other handle is refused including a Wayland
+/// surface.
 fn parent_window(parent: &impl HasWindowHandle) -> Result<cef_window_handle_t, RuntimeError> {
     let handle = parent
         .window_handle()
@@ -931,13 +957,13 @@ fn parent_window(parent: &impl HasWindowHandle) -> Result<cef_window_handle_t, R
 /// A browser of the running application.
 ///
 /// The handle names the browser by its [`BrowserId`] and looks it up on each
-/// call. Once the browser has closed, or once [`AppInstance::shutdown`] has
-/// begun, the calls that would reach it do nothing and its queries answer
-/// false, or an empty URL.
+/// call. The calls that would reach it do nothing once the browser has
+/// closed or [`AppInstance::shutdown`] has begun. Its queries then answer
+/// false or an empty URL.
 ///
 /// # Threads
 ///
-/// Usable from any thread, as CEF allows for a browser in the browser
+/// Usable from any thread as CEF allows for a browser in the browser
 /// process. [`set_bounds`](Self::set_bounds) and
 /// [`has_devtools`](Self::has_devtools) are the exceptions. They run only on
 /// the thread that started the application (CEF's UI thread) and panic
@@ -947,7 +973,7 @@ pub struct BrowserHandle {
     pub(crate) app: AppHandle,
 }
 
-// By hand: the AppHandle it holds has no Debug
+// By hand because the AppHandle it holds has no Debug
 impl std::fmt::Debug for BrowserHandle {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("BrowserHandle")
@@ -959,10 +985,10 @@ impl std::fmt::Debug for BrowserHandle {
 impl BrowserHandle {
     /// Panics off CEF's UI thread. CEF allows a browser, its host and its
     /// frames on any thread of the browser process unless a method says
-    /// otherwise (cef_browser.h:56-59 and 276-279, cef_frame.h:54-57); of the
-    /// calls here only HasDevTools does (cef_browser.h:594-598). set_bounds
-    /// moves the browser's native view, which platform::embed touches only on
-    /// the UI thread.
+    /// otherwise (cef_browser.h:56-59, cef_browser.h:276-279 and
+    /// cef_frame.h:54-57); of the calls here only HasDevTools does
+    /// (cef_browser.h:594-598). set_bounds moves the browser's native view;
+    /// platform::embed touches that view only on the UI thread.
     #[track_caller]
     fn assert_ui_thread(&self) {
         assert!(
@@ -971,7 +997,7 @@ impl BrowserHandle {
         );
     }
 
-    /// Returns the browser this handle names, while it is open.
+    /// Returns the browser this handle names while it is open.
     fn browser(&self) -> Option<Browser> {
         // No browser is open once CEF has begun shutting down
         if self.app.cef_is_down() {
@@ -981,12 +1007,12 @@ impl BrowserHandle {
         reg.browsers.get(self.id).map(|s| s.browser.clone())
     }
 
-    /// Returns the host of the browser this handle names, while it is open.
+    /// Returns the host of the browser this handle names while it is open.
     fn host(&self) -> Option<BrowserHost> {
         self.browser()?.host()
     }
 
-    /// The id of the browser this handle names.
+    /// Id of the browser this handle names.
     pub fn id(&self) -> BrowserId {
         self.id
     }
@@ -1013,7 +1039,7 @@ impl BrowserHandle {
     /// Moves and resizes a browser made by
     /// [`AppInstance::create_child_browser`] inside its parent window.
     ///
-    /// `bounds` are in the parent's coordinates, as at creation (see
+    /// `bounds` are in the parent's coordinates as at creation (see
     /// [`BrowserBounds`]); a width or height below one counts as one. On
     /// Windows and Linux Chromium places such a browser once and does not
     /// follow its parent. The application calls this whenever the browser's
@@ -1026,8 +1052,8 @@ impl BrowserHandle {
     ///
     /// # Panics
     ///
-    /// Off the thread that started the application (CEF's UI thread). The
-    /// browser's native window is moved only there.
+    /// For a call off the thread that started the application (CEF's UI
+    /// thread). The browser's native window is moved only there.
     #[track_caller]
     pub fn set_bounds(&self, bounds: BrowserBounds) {
         self.assert_ui_thread();
@@ -1037,8 +1063,8 @@ impl BrowserHandle {
         let Some(host) = browser.host() else {
             return;
         };
-        // A browser in a window Kurogane or CEF made (the application's,
-        // a popup's, DevTools') is sized with that window
+        // A browser in a window Kurogane or CEF made (the application's, a
+        // popup's or DevTools') is sized with that window
         if host.has_view() != 0 || browser.is_popup() != 0 {
             return;
         }
@@ -1055,8 +1081,8 @@ impl BrowserHandle {
 
     /// Gives the browser the keyboard focus.
     ///
-    /// For a host whose toolkit keeps the focus on its own window, GTK's
-    /// among them. Such a host calls this when its window gains the focus.
+    /// For a host whose toolkit keeps the focus on its own window (GTK's
+    /// among them). Such a host calls this when its window gains the focus.
     /// The browser notices a loss of the focus by itself.
     ///
     /// Does nothing once the browser has closed.
@@ -1066,7 +1092,7 @@ impl BrowserHandle {
         }
     }
 
-    /// Navigate the main frame to the given URL.
+    /// Navigates the main frame to `url`.
     pub fn navigate(&self, url: &str) {
         if let Some(frame) = self.browser().and_then(|b| b.main_frame()) {
             let url = CefString::from(url);
@@ -1074,45 +1100,45 @@ impl BrowserHandle {
         }
     }
 
-    /// Reload the current page.
+    /// Reloads the current page.
     pub fn reload(&self) {
         if let Some(b) = self.browser() {
             b.reload();
         }
     }
 
-    /// Reload the current page, ignoring cached content.
+    /// Reloads the current page and ignores cached content.
     pub fn reload_ignore_cache(&self) {
         if let Some(b) = self.browser() {
             b.reload_ignore_cache();
         }
     }
 
-    /// Navigate back in history, if possible.
+    /// Navigates back in history when possible.
     pub fn go_back(&self) {
         if let Some(b) = self.browser() {
             b.go_back();
         }
     }
 
-    /// Navigate forward in history, if possible.
+    /// Navigates forward in history when possible.
     pub fn go_forward(&self) {
         if let Some(b) = self.browser() {
             b.go_forward();
         }
     }
 
-    /// Returns true if the browser can go back.
+    /// Returns whether the browser can go back.
     pub fn can_go_back(&self) -> bool {
         self.browser().is_some_and(|b| b.can_go_back() != 0)
     }
 
-    /// Returns true if the browser can go forward.
+    /// Returns whether the browser can go forward.
     pub fn can_go_forward(&self) -> bool {
         self.browser().is_some_and(|b| b.can_go_forward() != 0)
     }
 
-    /// Returns true if the browser is currently loading.
+    /// Returns whether the browser is currently loading.
     pub fn is_loading(&self) -> bool {
         self.browser().is_some_and(|b| b.is_loading() != 0)
     }
@@ -1128,7 +1154,7 @@ impl BrowserHandle {
             .unwrap_or_default()
     }
 
-    /// Execute JavaScript in the main frame.
+    /// Executes JavaScript in the main frame.
     pub fn execute_javascript(&self, code: &str, script_url: &str, start_line: i32) {
         if let Some(frame) = self.browser().and_then(|b| b.main_frame()) {
             let code = CefString::from(code);
@@ -1138,9 +1164,9 @@ impl BrowserHandle {
         }
     }
 
-    /// Open DevTools for this browser.
+    /// Opens DevTools for this browser.
     pub fn show_devtools(&self) {
-        // DevTools is a browser and cannot open during shutdown.
+        // DevTools is a browser and cannot open during shutdown
         if self.app.is_ending() {
             return;
         }
@@ -1149,19 +1175,19 @@ impl BrowserHandle {
         }
     }
 
-    /// Close DevTools if open.
+    /// Closes DevTools when open.
     pub fn close_devtools(&self) {
         if let Some(h) = self.host() {
             h.close_dev_tools();
         }
     }
 
-    /// Returns true if DevTools is currently open for this browser.
+    /// Returns whether DevTools is currently open for this browser.
     ///
     /// # Panics
     ///
-    /// Off the thread that started the application (CEF's UI thread). CEF
-    /// answers this only there.
+    /// For a call off the thread that started the application (CEF's UI
+    /// thread). CEF answers this only there.
     #[track_caller]
     pub fn has_devtools(&self) -> bool {
         self.assert_ui_thread();
@@ -1169,50 +1195,42 @@ impl BrowserHandle {
     }
 }
 
-/// The running application, owned by the thread that started it.
+/// Running application owned by the thread that started it.
 ///
 /// Not `Send`; CEF shuts down on the thread that initialized it and dropping
 /// an `AppInstance` shuts CEF down. Use [`AppInstance::handle`] from other
 /// threads.
 pub struct AppInstance {
     handle: AppHandle,
-    /// CEF runs its external message pump; the application has a scheduler
-    #[cfg(target_os = "linux")]
-    external_pump: bool,
     _ui_thread: PhantomData<*const ()>,
 }
 
 impl AppInstance {
-    /// Returns the shared handle, usable from any thread.
+    /// Shared handle usable from any thread.
     pub fn handle(&self) -> &AppHandle {
         &self.handle
     }
 
     /// Advances Chromium by one iteration of its internal message loop.
     ///
-    /// When using external event-loop ownership via App::start,
-    /// this must be called repeatedly on the thread that initialized CEF.
+    /// Under external event-loop ownership through App::start this must be
+    /// called repeatedly on the thread that initialized CEF.
     ///
-    /// Kurogane assumes pump calls are non-reentrant and originate from a
-    /// single UI thread.
-    pub fn pump(&self) {
-        // Under the external pump nothing else dispatches Chromium's X11 and
-        // Wayland events on Linux. Native events first, then the work they
-        // post, as Chromium's own glib pump orders them
-        #[cfg(target_os = "linux")]
-        if self.external_pump {
-            crate::platform::linux::dispatch_glib_events();
-        }
-        do_message_loop_work();
+    /// A pump inside another (from a frame callback, a handler or a modal
+    /// loop one opens) does nothing. Chromium runs none of its tasks inside a
+    /// running one; under the external pump CEF would only spin out its
+    /// slice. Returns whether it pumped.
+    pub fn pump(&self) -> bool {
+        crate::pump::pump()
     }
 
-    /// Returns true once the application has ended; see
+    /// Returns whether the application has ended; see
     /// [`AppHandle::should_shutdown`].
     pub fn should_shutdown(&self) -> bool {
         self.handle.should_shutdown()
     }
 
-    /// Opens `url` in a new window of the application's, as `options` say
+    /// Opens `url` in a new window of the application's as `options` say
     /// (see [`WindowOptions`](crate::WindowOptions)).
     ///
     /// # Errors
@@ -1236,22 +1254,22 @@ impl AppInstance {
 
     /// Takes ownership and blocks on the CEF message loop.
     ///
-    /// The loop runs until the application's last browser has closed, after
+    /// The loop runs until the application's last browser has closed after
     /// [`AppHandle::shutdown`] (from any thread), its last window closing or
     /// Ctrl+C. tanso::shutdown() then runs on the current (UI) thread.
     ///
     /// Not for an application given an [`App::scheduler`](crate::App::scheduler).
-    /// The scheduler turns on CEF's external message pump, under which this
-    /// loop returns at once and tanso::shutdown() would run under a window
-    /// still opening. Such an application calls [`AppInstance::pump`] from its
-    /// own loop until [`AppInstance::should_shutdown`], then
+    /// The scheduler turns on CEF's external message pump. Under it this loop
+    /// returns at once and tanso::shutdown() would run under a window still
+    /// opening. Such an application calls [`AppInstance::pump`] from its own
+    /// loop until [`AppInstance::should_shutdown`] and then calls
     /// [`AppInstance::shutdown`].
     pub fn run(self) -> Result<(), RuntimeError> {
-        // An application that ended before its loop started, with nothing
-        // open, has nothing left to quit the loop
+        // An application that ended with nothing open before its loop
+        // started has nothing left to quit the loop
         if !self.should_shutdown() {
             let services = &self.handle.services;
-            // The last browser's close quits this loop, and only this one
+            // The last browser's close quits this loop and only this one
             services.in_run_loop.store(true, Ordering::Relaxed);
             run_message_loop();
             services.in_run_loop.store(false, Ordering::Relaxed);
@@ -1263,22 +1281,22 @@ impl AppInstance {
         Ok(())
     }
 
-    /// Perform orderly CEF shutdown.
+    /// Performs an orderly CEF shutdown.
     ///
     /// Calls tanso::shutdown() on the UI thread; [`AppHandle::should_shutdown`]
     /// is true from here on. Safe to call multiple times. Subsequent calls are
     /// no-ops.
     ///
-    /// Unlike [`AppHandle::shutdown`], this shuts down the CEF runtime itself.
+    /// This shuts down the CEF runtime itself unlike [`AppHandle::shutdown`].
     /// All browsers must already be closed; [`AppHandle::should_shutdown`] is
     /// true at that point.
     ///
-    /// From here on, [`AppHandle`] and [`BrowserHandle`] calls that would
-    /// reach CEF do nothing. Finish using them on other threads first. A call
+    /// [`AppHandle`] and [`BrowserHandle`] calls that would reach CEF do
+    /// nothing from here on. Finish using them on other threads first. A call
     /// made there at this moment can still reach CEF.
     pub fn shutdown(&self) {
         let services = &self.handle.services;
-        // Before CefShutdown, so from here no handle reaches CEF
+        // Set before CefShutdown so no handle reaches CEF from here
         if services.cef_shut_down.swap(true, Ordering::SeqCst) {
             return;
         }
@@ -1290,24 +1308,24 @@ impl AppInstance {
 
     /// Creates a Chromium browser hosted inside an existing native window.
     ///
-    /// The browser is a native child window of `parent`, placed at `bounds`
+    /// The browser is a native child window of `parent` placed at `bounds`
     /// in the parent's coordinates (see [`BrowserBounds`]).
     /// [`BrowserHandle::set_bounds`] moves it later.
     ///
-    /// `parent` is the host's window as it is, anything that hands out a
-    /// [`raw_window_handle`] window handle (a winit `Window` for one). It must
-    /// outlive the browser, which the host closes first
+    /// `parent` is the host's window as it is (anything that hands out a
+    /// [`raw_window_handle`] window handle such as a winit `Window`). It must
+    /// outlive the browser; the host closes the browser first
     /// (<https://kurogane-rs.org/docs/embedding/winit>).
     ///
-    /// The runtime must have been started with App::start_embedded,
-    /// and AppInstance::pump must continue to be called regularly for
-    /// Chromium to process events.
+    /// The runtime must have been started with App::start_embedded.
+    /// AppInstance::pump must continue to be called regularly for Chromium
+    /// to process events.
     ///
     /// # Errors
     ///
     /// [`RuntimeError::UnsupportedParentWindow`] when `parent` is not a
-    /// Win32 window, an AppKit view or an X11 window (a Wayland surface, for
-    /// one); [`RuntimeError::UnsupportedParentVisual`] when it is an X11
+    /// Win32 window, an AppKit view or an X11 window (a Wayland surface for
+    /// example); [`RuntimeError::UnsupportedParentVisual`] when it is an X11
     /// window of another visual than its screen's default;
     /// [`RuntimeError::ShuttingDown`] once [`AppHandle::shutdown`] has
     /// begun; [`RuntimeError::BrowserCreationFailed`] when CEF creates no
@@ -1340,7 +1358,7 @@ impl AppInstance {
         url: &str,
         rc_settings: &tanso::RequestContextSettings,
     ) -> Result<BrowserHandle, RuntimeError> {
-        // Nothing reaches CEF once application shutdown begins.
+        // Nothing reaches CEF once application shutdown begins
         if self.handle.is_ending() {
             return Err(RuntimeError::ShuttingDown);
         }
@@ -1351,11 +1369,11 @@ impl AppInstance {
         self.create_child_browser_impl(parent, bounds, url, Some(rc))
     }
 
-    /// Creates a browser without a window showing `url`, as `options` say
+    /// Creates a browser without a window showing `url` as `options` say
     /// (see [`OffscreenOptions`](crate::OffscreenOptions)).
     ///
-    /// Its frames go to the application, which draws them, sizes the browser
-    /// and shows or hides it. Works whether the application was started with
+    /// Its frames go to the application. The application draws them, sizes
+    /// the browser and shows or hides it. Works whether the application was started with
     /// [`App::build`](crate::App::build) or
     /// [`App::start_embedded`](crate::App::start_embedded). A popup its page
     /// opens is refused.
@@ -1376,13 +1394,18 @@ impl AppInstance {
         crate::offscreen::create(&self.handle, url, options)
     }
 
-    /// Returns the GPU Chromium and the frame rings run on, where a host makes
-    /// its device. None without [`App::gpu_frames`](crate::App::gpu_frames) or
-    /// when the machine offers none.
+    /// Returns the GPU Chromium and the frame rings run on. A host makes its
+    /// device there.
+    ///
+    /// # Errors
+    ///
+    /// [`RuntimeError::GpuFramesNotEnabled`] without
+    /// [`App::gpu_frames`](crate::App::gpu_frames);
+    /// [`RuntimeError::GpuFramesUnavailable`] when the machine offers no GPU
+    /// the ring runs on.
     #[cfg(feature = "gpu-frames")]
-    pub fn gpu_adapter(&self) -> Option<crate::GpuAdapter> {
-        let choice = self.handle.gpu_frames_choice()?;
-        crate::offscreen::gpu_adapter(choice).ok()
+    pub fn gpu_adapter(&self) -> Result<crate::GpuAdapter, RuntimeError> {
+        self.handle.gpu_frames_adapter()
     }
 
     fn create_child_browser_impl(
@@ -1434,8 +1457,8 @@ impl AppInstance {
 
         debug!("create_child_browser_impl cef_id={}", browser.identifier());
 
-        // CreateBrowserSync delivers on_after_created, which registers the
-        // browser, before it returns; the guard ends with the statement
+        // on_after_created registers the browser before CreateBrowserSync
+        // returns; the guard ends with the statement
         let id = self
             .handle
             .registry()
@@ -1443,7 +1466,7 @@ impl AppInstance {
             .find_id_by_cef_id(browser.identifier())
             .ok_or(RuntimeError::BrowserCreationFailed)?;
 
-        // set_bounds reaches the view through this, never through the handle
+        // set_bounds reaches the view through this and never through the handle
         #[cfg(target_os = "macos")]
         if let Some(host) = browser.host() {
             crate::platform::embed::remember_view(id, host.window_handle());
@@ -1461,12 +1484,12 @@ impl AppInstance {
 /// Executes subprocess dispatch, resolves the runtime layout,
 /// configures CEF settings and initializes the browser process.
 ///
-/// Behavior differs slightly in embedded mode, where the host
-/// application owns window creation and lifecycle management.
+/// Behavior differs slightly in embedded mode; there the host application
+/// owns window creation and lifecycle management.
 ///
 /// Returns the application's handle on success.
 fn initialize_cef(spec: RuntimeSpec, router: IpcRouter) -> Result<AppHandle, RuntimeError> {
-    // CEF's UI thread is the thread that initializes it, since Kurogane
+    // CEF's UI thread is the thread that initializes it because Kurogane
     // never sets `multi_threaded_message_loop`
     let ui_thread = std::thread::current().id();
 
@@ -1491,7 +1514,7 @@ fn initialize_cef(spec: RuntimeSpec, router: IpcRouter) -> Result<AppHandle, Run
             spec.window_identity.clone(),
             spec.offscreen,
             #[cfg(feature = "gpu-frames")]
-            spec.gpu_frames,
+            spec.gpu_adapter.clone(),
         )),
     };
 
@@ -1522,8 +1545,8 @@ fn initialize_cef(spec: RuntimeSpec, router: IpcRouter) -> Result<AppHandle, Run
 
     if initialize(args.as_main_args(), &settings, Some(&mut app), sandbox_info) != 1 {
         // CEF runs one instance per profile. A launch that finds this
-        // application running has handed it its command line and, like a
-        // helper process, has nothing left to do
+        // application running has handed it its command line. Like a helper
+        // process it has nothing left to do
         let notified = sys::cef_resultcode_t::CEF_RESULT_CODE_NORMAL_EXIT_PROCESS_NOTIFIED as i32;
         let code = get_exit_code();
 
@@ -1537,7 +1560,7 @@ fn initialize_cef(spec: RuntimeSpec, router: IpcRouter) -> Result<AppHandle, Run
 
     debug!("CEF initialized");
 
-    // Set once CEF runs, so a start that fails leaves it unset
+    // Set once CEF runs so a start that fails leaves it unset
     #[cfg(target_os = "macos")]
     crate::platform::macos::set_app(&handle);
 
@@ -1552,8 +1575,8 @@ fn initialize_cef(spec: RuntimeSpec, router: IpcRouter) -> Result<AppHandle, Run
     #[cfg(target_os = "macos")]
     crate::platform::macos::finish_launching();
 
-    // Only install Ctrl+C handler if CEF Views owns the window (non-embedded mode)
-    // In embedded mode the host application manages its own lifecycle
+    // Only install the Ctrl+C handler when CEF Views owns the window (non-embedded
+    // mode). In embedded mode the host application manages its own lifecycle
     if spec.mode == RuntimeMode::Views {
         debug!("Installing shutdown handler");
         install_ctrlc_handler(&handle);
@@ -1568,12 +1591,12 @@ fn initialize_cef(spec: RuntimeSpec, router: IpcRouter) -> Result<AppHandle, Run
 /// In [`RuntimeMode::Embedded`] the host application owns window creation
 /// and lifecycle. CEF Views creates no window.
 pub(crate) fn start(spec: RuntimeSpec, router: IpcRouter) -> Result<AppInstance, RuntimeError> {
-    #[cfg(target_os = "linux")]
-    let external_pump = spec.scheduler.is_some();
+    // Kurogane's own posts ask the application's scheduler for pumps
+    if let Some(scheduler) = &spec.scheduler {
+        crate::pump::keep_scheduler(Arc::clone(scheduler));
+    }
     Ok(AppInstance {
         handle: initialize_cef(spec, router)?,
-        #[cfg(target_os = "linux")]
-        external_pump,
         _ui_thread: PhantomData,
     })
 }
@@ -1590,7 +1613,7 @@ mod tests {
         fn window_handle(
             &self,
         ) -> Result<raw_window_handle::WindowHandle<'_>, raw_window_handle::HandleError> {
-            // SAFETY: the handle is only mapped to CEF's parent type here,
+            // SAFETY: the handle is only mapped to CEF's parent type here and
             // never used as a window
             Ok(unsafe { raw_window_handle::WindowHandle::borrow_raw(self.0) })
         }
@@ -1598,17 +1621,17 @@ mod tests {
 
     #[test]
     fn nothing_opens_once_a_mandatory_end_has_begun() {
-        // Cancellable closes do not mark the application as ending
+        // Cancelable closes do not mark the application as ending
         let graceful = AppHandle::detached();
         graceful.request(Close::Everything { force: false });
         assert!(!graceful.is_ending());
         // A forced close of every browser that finds none ends the
-        // application at once, as shutdown does
+        // application at once as shutdown does
         let forced = AppHandle::detached();
         forced.close_all_browsers(true);
         assert!(forced.is_ending() && forced.should_shutdown());
 
-        // Once CEF has shut down nothing may reach it, a browser least of all
+        // Once CEF has shut down nothing may reach it (a browser least of all)
         let down = AppHandle::detached();
         down.services.cef_shut_down.store(true, Ordering::SeqCst);
         assert!(down.is_ending());
@@ -1616,7 +1639,7 @@ mod tests {
         let handle = AppHandle::detached();
         handle.shutdown();
         assert!(handle.is_ending());
-        // Refused before any call reaches CEF, which a detached handle has none of
+        // Refused before any call reaches CEF; a detached handle has none
         let opening = Opening::Application(crate::WindowOptions::new());
         assert!(matches!(
             open_browser_window(&handle, "app://app/index.html", opening),
@@ -1632,7 +1655,7 @@ mod tests {
             .windows
             .allocate_named("main")
             .expect("no window holds the name yet");
-        // Refused before any call reaches CEF, which a detached handle has none of
+        // Refused before any call reaches CEF; a detached handle has none
         let opening = Opening::Application(crate::WindowOptions::new().name("main"));
         match open_browser_window(&handle, "app://app/index.html", opening) {
             Err(RuntimeError::WindowNameTaken { name, window }) => {
@@ -1675,11 +1698,11 @@ mod tests {
     #[test]
     #[cfg(target_os = "windows")]
     fn windows_names_no_subprocess_executable() {
-        // CEF reads any browser_subprocess_path on Windows as "the helpers are
-        // a separate executable", which its sandbox does not support, and
-        // turns the sandbox off without reporting it. Helpers relaunch this
-        // executable regardless, so the setting buys nothing and costs the
-        // sandbox.
+        // On Windows CEF reads any browser_subprocess_path as "the helpers
+        // are a separate executable". Its sandbox does not support that and
+        // CEF turns the sandbox off without reporting it. Helpers relaunch
+        // this executable regardless; the setting buys nothing and costs the
+        // sandbox
         assert_eq!(
             subprocess_path(std::path::Path::new(r"C:\app\myapp.exe")).unwrap(),
             None,
@@ -1690,7 +1713,7 @@ mod tests {
     #[test]
     #[cfg(target_os = "linux")]
     fn linux_names_its_own_executable() {
-        // Linux has no such rule, and the helpers are this same binary
+        // Linux has no such rule and the helpers are this same binary
         assert_eq!(
             subprocess_path(std::path::Path::new("/app/myapp")).unwrap(),
             Some(std::path::PathBuf::from("/app/myapp"))
@@ -1700,19 +1723,19 @@ mod tests {
     #[test]
     #[cfg(target_os = "macos")]
     fn unbundled_macos_names_its_own_executable() {
-        // Outside an app bundle there are no helper apps, so helpers are this
-        // same binary, as on Linux
+        // Outside an app bundle there are no helper apps; helpers are this
+        // same binary as on Linux
         assert_eq!(
             subprocess_path(std::path::Path::new("/app/myapp")).unwrap(),
             Some(std::path::PathBuf::from("/app/myapp"))
         );
     }
 
-    // ---- fake CEF objects ----
+    // ---- Fake CEF objects ----
     //
     // A CEF object is a C structure of function pointers. A fake fills in
     // only the functions a test needs and counts every call made through
-    // them; tanso answers a default for a function left out, without
+    // them; tanso answers a default for a function left out without
     // calling anything. No test here loads CEF
     use std::ffi::c_int;
     use std::sync::atomic::AtomicUsize;
@@ -1729,7 +1752,7 @@ mod tests {
     /// A CEF structure the test made and the calls made through it.
     #[repr(C)]
     struct Fake<T> {
-        // First, so the structure and its base share the fake's address
+        // First so the structure and its base share the fake's address
         raw: T,
         calls: AtomicUsize,
     }
@@ -1738,16 +1761,16 @@ mod tests {
     ///
     /// # Safety
     ///
-    /// `object` points at the `raw` field of a live `Fake<T>`.
+    /// `object` must point at the `raw` field of a live `Fake<T>`.
     unsafe fn count<T>(object: *mut T) {
         // SAFETY: `raw` is the first field of the repr(C) Fake<T> the caller
-        // names, so the two share an address
+        // names; the two share an address
         let fake = unsafe { &*object.cast::<Fake<T>>() };
         fake.calls.fetch_add(1, Ordering::SeqCst);
     }
 
     unsafe extern "C" fn add_ref<T>(base: *mut _cef_base_ref_counted_t) {
-        // SAFETY: a CEF structure starts with its base, and every base given
+        // SAFETY: a CEF structure starts with its base and every base given
         // to this function belongs to a Fake<T>
         unsafe { count(base.cast::<T>()) }
     }
@@ -1760,7 +1783,7 @@ mod tests {
     }
 
     unsafe extern "C" fn called<T>(object: *mut T) {
-        // SAFETY: tanso passes the structure it wraps, a Fake<T>'s
+        // SAFETY: tanso passes the structure it wraps (a Fake<T>'s)
         unsafe { count(object) }
     }
 
@@ -1770,7 +1793,7 @@ mod tests {
         std::ptr::null_mut()
     }
 
-    // Registering a browser reads its id; that is setup, not counted
+    // Registering a browser reads its id; that is setup and not counted
     unsafe extern "C" fn identifier(_browser: *mut _cef_browser_t) -> c_int {
         1
     }
@@ -1784,7 +1807,7 @@ mod tests {
             raw,
             calls: AtomicUsize::new(0),
         }));
-        // tanso only reads the structure, and the count is atomic
+        // tanso only reads the structure and the count is atomic
         let object = std::ptr::from_ref(&fake.raw).cast_mut();
         (
             <*mut T as ConvertReturnValue<W>>::wrap_result(object),
@@ -1807,7 +1830,7 @@ mod tests {
     fn fake_window() -> (Window, &'static AtomicUsize) {
         // SAFETY: as in fake_browser
         let mut raw: _cef_window_t = unsafe { std::mem::zeroed() };
-        // A window is a panel is a view, which starts with the base
+        // A window is a panel is a view; a view starts with the base
         let base = &mut raw.base.base.base;
         base.size = std::mem::size_of::<_cef_window_t>();
         base.add_ref = Some(add_ref::<_cef_window_t>);
@@ -1871,11 +1894,11 @@ mod tests {
                 .push(EventSubscription {
                     id: 1,
                     frame,
-                    // Gone, so a broadcast stops at it
+                    // Gone so a broadcast stops at it
                     document: Document::ended_for_test(origin),
                 });
             drop(browser);
-            // Setup is over: from here each count is what the handle did
+            // Setup is over; from here each count is what the handle did
             for calls in [browser_calls, window_calls, frame_calls] {
                 calls.store(0, Ordering::SeqCst);
             }
@@ -1898,7 +1921,7 @@ mod tests {
         }
     }
 
-    /// Every AppHandle method, with the ids of what is open.
+    /// Calls every AppHandle method with the ids of what is open.
     fn use_every_method(app: &AppHandle, browser: BrowserId, window: WindowId) {
         app.shutdown();
         app.close_all_windows();
@@ -1921,7 +1944,7 @@ mod tests {
         );
     }
 
-    /// Every BrowserHandle method CEF allows on any thread.
+    /// Calls every BrowserHandle method CEF allows on any thread.
     fn use_any_thread_browser_methods(handle: &BrowserHandle) {
         let _ = handle.id();
         handle.close(false);
@@ -1942,8 +1965,8 @@ mod tests {
         handle.close_devtools();
     }
 
-    /// Every BrowserHandle method. UI thread, which set_bounds and
-    /// has_devtools assert.
+    /// Calls every BrowserHandle method. UI thread only; set_bounds and
+    /// has_devtools assert it.
     fn use_every_browser_method(handle: &BrowserHandle) {
         use_any_thread_browser_methods(handle);
         handle.set_bounds(BrowserBounds {
@@ -1957,8 +1980,8 @@ mod tests {
 
     #[test]
     fn the_ui_thread_is_the_one_that_made_the_runtime() {
-        // Before CefInitialize CEF knows no UI thread, so asking it would say
-        // no here (and crash on macOS, where no test loads CEF)
+        // Before CefInitialize CEF knows no UI thread; asking it would say no
+        // here (and crash on macOS where no test loads CEF)
         let app = AppHandle::detached();
         assert!(app.on_ui_thread());
         std::thread::scope(|scope| {
@@ -1976,14 +1999,14 @@ mod tests {
             app: app.clone(),
         };
 
-        // On the UI thread, where a close would run at once
+        // On the UI thread where a close would run at once
         use_every_method(app, opened.browser, opened.window);
         use_every_browser_method(&handle);
         assert!(app.get_browser_handle(opened.browser).is_none());
         // A task CEF runs after shutdown began checks again
         CloseTask::new(app.clone(), Close::Everything { force: true }).execute();
 
-        // On another thread, where a close would be posted and a browser
+        // On another thread where a close would be posted and a browser
         // handle calls CEF from there
         std::thread::scope(|scope| {
             scope.spawn(|| {
@@ -2005,7 +2028,7 @@ mod tests {
         let opened = Opened::new();
         let app = &opened.app;
 
-        // UI thread only: off it a close is a post, which needs a running CEF
+        // UI thread only; off it a close is a post needing a running CEF
         app.close_all_browsers(false);
         app.close_all_windows();
         app.broadcast("tick", b"1");
@@ -2082,8 +2105,8 @@ mod tests {
 
     #[test]
     fn a_close_request_with_nothing_open_ends_the_application() {
-        // No browser's close is coming, so the request itself ends it; no
-        // loop runs, so nothing is quit
+        // No browser's close is coming so the request itself ends it; no
+        // loop runs so nothing is quit
         let app = AppHandle::detached();
         close_all(&app, true);
         assert!(app.should_shutdown());
@@ -2184,7 +2207,7 @@ mod tests {
         .join();
         assert!(panicked.is_err());
 
-        // Poisoned, and every query still answers
+        // Poisoned and every query still answers
         assert_eq!(app.browser_count(), 0);
         assert_eq!(app.window_count(), 0);
         assert!(app.window_ids().is_empty());

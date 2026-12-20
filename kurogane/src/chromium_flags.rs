@@ -1,16 +1,15 @@
 //! Chromium command-line construction.
 //!
-//! This module provides a normalized intermediate representation for
-//! Chromium command-line switches. Each switch is keyed as Chromium keys
-//! it. Every spelling of one switch is one entry. The feature lists are
-//! added to, never replaced. CEF's own entries, the launch's and every
-//! setting's stay.
+//! Switches are held in a normalized form before they reach CEF's command
+//! line. Each switch is keyed as Chromium keys it. Every spelling of one
+//! switch is one entry. The feature lists are added to and never replaced.
+//! CEF's own entries, the launch's and every setting's stay.
 
 use tanso::*;
 use std::collections::BTreeMap;
 use tracing::warn;
 
-/// User supplied Chromium switches, standalone, with a value or removed.
+/// User-supplied Chromium switch (standalone, with a value or removed).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ChromiumFlag {
     Present(String),
@@ -33,18 +32,18 @@ enum SwitchValue {
     Value(String),
 }
 
-/// The switches Chromium reads as comma-separated lists of features.
+/// Switches Chromium reads as comma-separated lists of features.
 const LIST_SWITCHES: [&str; 2] = ["disable-features", "enable-features"];
 
-/// Chromium switch plan with last-write-wins precedence model, but for the
-/// list switches, which add.
+/// Chromium switch plan where the last write wins. The list switches add
+/// instead.
 #[derive(Default, Debug)]
 pub(crate) struct ChromiumFlags {
     switches: BTreeMap<String, SwitchValue>,
-    // The list switches' entries, each once, in the order added
+    // The list switches' entries once each in the order added
     lists: BTreeMap<String, Vec<String>>,
-    /// Features the runtime turns off unless an `enable-features` entry
-    /// turns them on, the application's, the launch's or CEF's.
+    /// Features the runtime turns off unless an `enable-features` entry (the
+    /// application's, the launch's or CEF's) turns them on.
     disabled_by_default: Vec<String>,
     /// Switches the application removed.
     removed: Vec<String>,
@@ -54,15 +53,15 @@ fn is_list(key: &str) -> bool {
     LIST_SWITCHES.contains(&key)
 }
 
-/// The feature a feature list's entry names. Chromium reads `*Name`,
-/// `Name<Study.Group` and `Name:param/value` as `Name`.
+/// Returns the feature a feature list's `entry` names. Chromium reads
+/// `*Name`, `Name<Study.Group` and `Name:param/value` as `Name`.
 fn feature_name(entry: &str) -> &str {
     let entry = entry.strip_prefix('*').unwrap_or(entry);
     entry.split(['<', '.', ':']).next().unwrap_or(entry)
 }
 
-/// Adds the entries of `value`, a comma-separated list, to `entries`, each
-/// once. Chromium trims each entry and skips empty ones.
+/// Adds the entries of comma-separated list `value` to `entries` once each.
+/// Chromium trims each entry and skips empty ones.
 fn add_entries(entries: &mut Vec<String>, value: &str) {
     for entry in value
         .split(',')
@@ -75,8 +74,8 @@ fn add_entries(entries: &mut Vec<String>, value: &str) {
     }
 }
 
-/// The list `existing` (the command line's value) with `added`'s entries
-/// after its own, each once.
+/// Returns list `existing` (the command line's value) with `added`'s entries
+/// after its own. Each entry appears once.
 fn merged(existing: &str, added: &[String]) -> String {
     let mut entries = Vec::new();
     add_entries(&mut entries, existing);
@@ -86,9 +85,9 @@ fn merged(existing: &str, added: &[String]) -> String {
     entries.join(",")
 }
 
-/// The name Chromium files a switch under. base::CommandLine drops one
-/// leading `--` or `-` (or `/` on Windows) and lowercases the name on
-/// Windows only.
+/// Returns the name Chromium files switch `name` under. base::CommandLine
+/// drops one leading `--` or `-` (or `/` on Windows) and lowercases the name
+/// on Windows only.
 fn key(name: &str) -> String {
     let stripped = name.strip_prefix("--").or_else(|| name.strip_prefix('-'));
 
@@ -105,7 +104,7 @@ fn key(name: &str) -> String {
 }
 
 impl ChromiumFlags {
-    /// Insert a standalone switch. A list switch without a value adds no
+    /// Inserts a standalone switch. A list switch without a value adds no
     /// entry.
     pub(crate) fn set(&mut self, name: impl AsRef<str>) {
         let name = key(name.as_ref());
@@ -116,7 +115,7 @@ impl ChromiumFlags {
         }
     }
 
-    /// Insert a switch with a value. A list switch's value adds its
+    /// Inserts a switch with a value. A list switch's value adds its
     /// entries to the list.
     pub(crate) fn set_with_value(&mut self, name: impl AsRef<str>, value: impl Into<String>) {
         let name = key(name.as_ref());
@@ -148,18 +147,18 @@ impl ChromiumFlags {
         }
     }
 
-    /// Returns whether a switch is present, with or without a value.
+    /// Returns whether switch `name` is present with or without a value.
     pub(crate) fn contains(&self, name: &str) -> bool {
         let name = key(name);
         self.switches.contains_key(&name) || self.lists.contains_key(&name)
     }
 
-    /// Apply user-supplied Chromium flags.
+    /// Applies user-supplied Chromium flags.
     ///
-    /// User flags are applied after runtime policies and in order and therefore
-    /// override or remove the runtime's switches however they are
-    /// spelled; a list switch's entries are added to the runtime's. A name
-    /// holding `=` is skipped, as no switch name holds one.
+    /// User flags apply in order after the runtime's policies. They override
+    /// or remove the runtime's switches however they are spelled; a list
+    /// switch's entries are added to the runtime's. A name holding `=` is
+    /// skipped because no switch name holds one.
     pub(crate) fn extend_user_flags(&mut self, user_flags: &[ChromiumFlag]) {
         for flag in user_flags {
             if flag.name().contains('=') {
@@ -179,15 +178,15 @@ impl ChromiumFlags {
         }
     }
 
-    /// Emit the finalized switch set into CEF.
+    /// Writes the final switches into `cmd`.
     ///
-    /// Each switch is then read back through CEF's command line, Chromium's
-    /// own parse; one it holds otherwise than passed is logged.
+    /// Each switch is read back through CEF's command line (Chromium's own
+    /// parse); one it holds otherwise than passed is logged.
     ///
-    /// This is the only place where ChromiumFlags interacts with
-    /// CommandLine directly. A list switch's entries go after those the
-    /// command line holds already (CEF's own and the launch's), since
-    /// Chromium keeps only the last value of a switch.
+    /// This is the only place ChromiumFlags touches a CommandLine. A list
+    /// switch's entries go after those the command line holds already (CEF's
+    /// own and the launch's) because Chromium keeps only the last value of a
+    /// switch.
     pub(crate) fn apply(self, cmd: &mut CommandLine) {
         for name in self.removed_switches() {
             if cmd.has_switch(&CefString::from(name)) != 0 {
@@ -240,10 +239,10 @@ impl ChromiumFlags {
             .map(String::as_str)
     }
 
-    /// Returns each list switch that gains entries with its whole value,
-    /// `existing` giving the value the command line holds. The runtime's
-    /// defaults go first in `disable-features`, but for any feature an
-    /// `enable-features` entry names, in whatever form Chromium reads.
+    /// Returns each list switch that gains entries with its whole value.
+    /// `existing` gives the value the command line holds. The runtime's
+    /// defaults go first in `disable-features` except any feature an
+    /// `enable-features` entry names in whatever form Chromium reads.
     fn list_values(&self, existing: impl Fn(&str) -> String) -> Vec<(String, String)> {
         let mut lists = self.lists.clone();
 
@@ -277,8 +276,8 @@ impl ChromiumFlags {
     }
 }
 
-/// Returns each switch of `passed` that `held`, the command line read back,
-/// holds otherwise, with what it holds.
+/// Returns each switch of `passed` that `held` (the command line read back)
+/// holds otherwise and what it holds.
 fn unheld(
     passed: &[(String, String)],
     held: impl Fn(&str) -> Option<String>,
@@ -484,7 +483,8 @@ mod tests {
         assert_eq!(flags.to_string(), "--enable-features=+A,B\n");
     }
 
-    /// The list values `flags` gives a command line that holds `existing`.
+    /// Returns the list values `flags` gives a command line that holds
+    /// `existing`.
     fn lists_over(flags: &ChromiumFlags, existing: &[(&str, &str)]) -> Vec<(String, String)> {
         flags.list_values(|name| {
             existing
@@ -637,7 +637,7 @@ mod tests {
     fn other_platforms_keep_the_case_and_no_slash_prefix() {
         let mut flags = ChromiumFlags::default();
 
-        // Chromium keeps both as written, so neither is no-sandbox
+        // Chromium keeps both as written; neither is no-sandbox
         flags.set("--No-Sandbox");
         flags.set("/no-sandbox");
 
@@ -652,8 +652,8 @@ mod property_tests {
     use super::*;
     use proptest::prelude::*;
 
-    // Generated names never start with '-', which Chromium strips as a
-    // prefix, and are never a list switch, which adds instead
+    // Generated names never start with '-' (Chromium strips it as a prefix)
+    // and are never a list switch (a list switch adds instead)
 
     proptest! {
         #[test]

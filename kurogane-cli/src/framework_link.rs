@@ -17,22 +17,22 @@ use std::process::Command;
 use anyhow::{Context, Result, bail};
 use tempfile::NamedTempFile;
 
-/// The framework's name, as the linker's `-weak_framework` takes it.
+/// Framework's name as the linker's `-weak_framework` takes it.
 const FRAMEWORK: &str = "Chromium Embedded Framework";
 
-/// The framework's binary, as a load command names it.
+/// Framework's binary as a load command names it.
 const FRAMEWORK_BINARY: &str = "Chromium Embedded Framework.framework/Chromium Embedded Framework";
 
-/// Where the main executable, in `Contents/MacOS`, finds the framework; the
-/// install name CEF builds it with.
+/// Where the main executable in `Contents/MacOS` finds the framework (the
+/// install name CEF builds it with).
 const APPLICATION_LOAD: &str = "@executable_path/../Frameworks/Chromium Embedded Framework.framework/Chromium Embedded Framework";
 
-/// Where a helper, in `Contents/Frameworks/<app> Helper.app/Contents/MacOS`,
+/// Where a helper in `Contents/Frameworks/<app> Helper.app/Contents/MacOS`
 /// finds the framework.
 const HELPER_LOAD: &str =
     "@executable_path/../../../Chromium Embedded Framework.framework/Chromium Embedded Framework";
 
-/// The load commands that link a library at launch.
+/// Load commands that link a library at launch.
 const DYLIB_LOADS: [&str; 4] = [
     "LC_LOAD_DYLIB",
     "LC_LOAD_WEAK_DYLIB",
@@ -40,8 +40,8 @@ const DYLIB_LOADS: [&str; 4] = [
     "LC_LOAD_UPWARD_DYLIB",
 ];
 
-/// The arguments `cargo rustc` passes the application's final link, which
-/// weakly link the framework of the CEF installation at `cef`.
+/// Returns the arguments `cargo rustc` passes the application's final link.
+/// They weakly link the framework of the CEF installation at `cef`.
 pub(crate) fn link_args(cef: &Path) -> Vec<OsString> {
     let mut search = OsString::from("link-arg=-F");
     search.push(cef);
@@ -56,10 +56,10 @@ pub(crate) fn link_args(cef: &Path) -> Vec<OsString> {
     ]
 }
 
-/// Writes the binary the helpers run, the application's at `application`
-/// with its framework load moved to where a helper finds the framework.
+/// Writes the binary the helpers run. It is the binary at `application` with
+/// its framework load moved to where a helper finds the framework.
 ///
-/// Fails unless each binary weakly links the framework once, at the path its
+/// Fails unless each binary weakly links the framework once at the path its
 /// executable finds it at. `install_name_tool` renews the signature the
 /// linker gave the binary.
 pub(crate) fn helper_executable(application: &Path) -> Result<NamedTempFile> {
@@ -93,7 +93,7 @@ pub(crate) fn helper_executable(application: &Path) -> Result<NamedTempFile> {
     Ok(helper)
 }
 
-/// Fails unless `binary` weakly links the framework once, at `expected`.
+/// Fails unless `binary` weakly links the framework once at `expected`.
 fn expect_framework_load(binary: &Path, expected: &str) -> Result<()> {
     let output = Command::new("otool")
         .arg("-l")
@@ -113,8 +113,8 @@ fn expect_framework_load(binary: &Path, expected: &str) -> Result<()> {
         .map_err(|found| anyhow::anyhow!("{} {found}", binary.display()))
 }
 
-/// Each library load in `otool -l` output, its command and the path it
-/// names.
+/// Returns the command and named path of each library load in the
+/// `otool -l` output `otool`.
 fn dylib_loads(otool: &str) -> Vec<(String, String)> {
     let mut loads = Vec::new();
     let mut command = None;
@@ -133,8 +133,8 @@ fn dylib_loads(otool: &str) -> Vec<(String, String)> {
     loads
 }
 
-/// Checks `loads` hold one load of the framework, weak, at `expected`;
-/// otherwise says what they hold.
+/// Checks that `loads` hold one weak load of the framework at `expected`.
+/// Otherwise the error says what they hold.
 fn check_framework_load(loads: &[(String, String)], expected: &str) -> Result<(), String> {
     let framework: Vec<_> = loads
         .iter()
@@ -163,8 +163,8 @@ mod tests {
     use super::*;
     use std::path::{Component, PathBuf};
 
-    /// `load` with `@executable_path` replaced by `exe`'s directory, `..`
-    /// taken lexically, as dyld resolves it.
+    /// Returns `load` resolved as dyld resolves it. `@executable_path`
+    /// becomes `exe`'s directory and `..` is taken lexically.
     fn resolve(load: &str, exe: &Path) -> PathBuf {
         let relative = load.strip_prefix("@executable_path/").unwrap();
         let mut path = exe.parent().unwrap().to_path_buf();

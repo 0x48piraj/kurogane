@@ -1,4 +1,4 @@
-//! Chromium offscreen, its frames drawn by SDL3 in a window SDL3 makes.
+//! Chromium offscreen with its frames drawn by SDL3 in a window SDL3 makes.
 //!
 //! The browser has no window. Each frame comes to a callback inside
 //! Kurogane's pump on the main thread. The callback keeps what changed in a
@@ -7,7 +7,7 @@
 //! to the browser as they change. The page's cursor comes as an event.
 //!
 //! The mouse, the wheel, the keys and the IME go to the browser. SDL's mouse
-//! moves in window points, which the browser takes in pixels. A key's text
+//! moves in window points; the browser takes them in pixels. A key's text
 //! comes from SDL as the event after its key-down. The focused field starts
 //! and stops SDL's text input and places its IME.
 //!
@@ -21,8 +21,8 @@ use std::sync::{Arc, OnceLock};
 
 use kurogane::{
     AppInstance, InputPurpose, KeyInput, LogicalKey, Modifiers, MouseCursor, OffscreenBrowser,
-    OffscreenEvent, OffscreenOptions, PhysicalCode, PixelFrame, PixelRect, PointerButton,
-    WheelDelta,
+    OffscreenEvent, FrameSink, OffscreenOptions, PhysicalCode, PixelFrame, PixelRect,
+    PointerButton, WheelDelta,
 };
 use kurogane_suite::embedding::{self, PumpSchedule};
 use sdl3::VideoSubsystem;
@@ -37,24 +37,24 @@ use sdl3::video::{Window, WindowContext};
 /// User event that wakes SDL's loop.
 struct Wake;
 
-/// What SDL's loop and the event watch share on the main thread.
+/// State SDL's loop and the event watch share on the main thread.
 struct Host {
     runtime: AppInstance,
     schedule: PumpSchedule,
     browser: OffscreenBrowser,
-    /// The window's pixels a point, as the loop last saw them.
+    /// Window's pixels a point as the loop last saw them.
     density: Cell<f64>,
 }
 
 thread_local! {
-    /// The host once SDL's loop runs. SDL also calls the event watch on each
-    /// thread that pushes an event, where this stays empty.
+    /// Host once SDL's loop runs. SDL also calls the event watch on each
+    /// thread that pushes an event; this stays empty there.
     static HOST: RefCell<Option<Rc<Host>>> = const { RefCell::new(None) };
 }
 
 impl Host {
-    /// Answers each event as SDL sends it, inside the system's move and
-    /// resize loop too.
+    /// Answers each event as SDL sends it inside the system's move and resize
+    /// loop too.
     fn watch(&self, event: &Event) {
         let Event::Window { win_event, .. } = event else {
             return;
@@ -74,13 +74,13 @@ impl Host {
     }
 }
 
-/// Latest frame of the page, as the callback leaves it for the loop.
+/// Latest frame of the page as the callback leaves it for the loop.
 #[derive(Default)]
 struct Frame {
     bgra: Vec<u8>,
     width: u32,
     height: u32,
-    /// Changed since the loop last drew it
+    /// Whether it changed since the loop last drew it.
     fresh: bool,
 }
 
@@ -145,10 +145,10 @@ fn main() {
         .create_offscreen_browser(
             &embedding::page("SDL3 offscreen"),
             OffscreenOptions::new(width, height, scale(canvas.window()))
-                .on_pixels({
+                .frames(FrameSink::pixels({
                     let frame = Rc::clone(&frame);
                     move |pixels| frame.borrow_mut().keep(pixels)
-                })
+                }))
                 .wake(wake),
         )
         .expect("the offscreen browser could not be created");
@@ -246,8 +246,8 @@ fn main() {
                         browser.pointer_up(f64::from(x) * density, f64::from(y) * density, button);
                     }
                 }
-                // SDL's x grows to the right, Kurogane's reveals the left; the
-                // OS's natural scrolling is already in both
+                // SDL's x grows to the right and Kurogane's reveals the left;
+                // the OS's natural scrolling is already in both
                 Event::MouseWheel { x, y, .. } => browser.wheel(WheelDelta::Lines {
                     x: -f64::from(x),
                     y: f64::from(y),
@@ -327,14 +327,14 @@ fn main() {
     runtime.shutdown();
 }
 
-/// Returns the window's device scale factor, its pixel density times the
-/// display's content scale.
+/// Returns the window's device scale factor (its pixel density times the
+/// display's content scale).
 fn scale(window: &Window) -> f64 {
     f64::from(window.display_scale())
 }
 
-/// Draws `frame` at its size in pixels from the window's top-left corner,
-/// through `texture`, made again when the size changes.
+/// Draws `frame` at its size in pixels from the window's top-left corner
+/// through `texture`. The texture is made again when the size changes.
 fn draw<'a>(
     canvas: &mut sdl3::render::WindowCanvas,
     creator: &'a TextureCreator<WindowContext>,
@@ -363,7 +363,7 @@ fn draw<'a>(
     canvas.present();
 }
 
-/// Tells `browser` where `window`'s surface sits on the screen, in pixels.
+/// Tells `browser` where `window`'s surface sits on the screen in pixels.
 fn place(browser: &OffscreenBrowser, window: &Window) {
     let (x, y) = window.position();
     let density = f64::from(window.pixel_density());
@@ -371,7 +371,7 @@ fn place(browser: &OffscreenBrowser, window: &Window) {
     browser.set_screen_origin(pixels(x), pixels(y));
 }
 
-/// Returns the browser's button of SDL's `button`, None for one it lacks.
+/// Returns SDL's `button` as the browser's button or None for one it lacks.
 fn pointer_button(button: MouseButton) -> Option<PointerButton> {
     match button {
         MouseButton::Left => Some(PointerButton::Left),
@@ -408,7 +408,7 @@ fn key_input(scancode: Option<Scancode>, keycode: Option<Keycode>) -> KeyInput {
         logical_key(keycode, code)
     });
     let input = KeyInput::new(code, key);
-    // SDL types nothing for Enter, whose character forms and buttons act on
+    // SDL types nothing for Enter; forms and buttons act on its character
     if matches!(code, PhysicalCode::Enter | PhysicalCode::NumpadEnter) {
         input.text("\r")
     } else {
@@ -416,8 +416,8 @@ fn key_input(scancode: Option<Scancode>, keycode: Option<Keycode>) -> KeyInput {
     }
 }
 
-/// Returns what an SDL key means, the character of a printable keycode or
-/// else a named key by its place.
+/// Returns what an SDL key means (the character of a printable `keycode` or
+/// else a named key by its place `code`).
 fn logical_key(keycode: Keycode, code: PhysicalCode) -> LogicalKey {
     if let Some(c) = char::from_u32(keycode.to_ll().0).filter(|c| !c.is_control()) {
         return LogicalKey::Character(c.to_string());
@@ -437,8 +437,8 @@ fn logical_key(keycode: Keycode, code: PhysicalCode) -> LogicalKey {
     }
 }
 
-/// Returns the byte range of SDL's editing cursor, `start` and `length` in
-/// characters of `text`; None when SDL gives none.
+/// Returns the byte range of SDL's editing cursor from `start` and `length` in
+/// characters of `text` or None when SDL gives none.
 fn editing_cursor(text: &str, start: i32, length: i32) -> Option<(usize, usize)> {
     let byte = |chars: usize| {
         text.char_indices()
@@ -450,7 +450,7 @@ fn editing_cursor(text: &str, start: i32, length: i32) -> Option<(usize, usize)>
     Some((byte(start), byte(end)))
 }
 
-/// Starts SDL's text input for a field of `purpose`, stops it for none.
+/// Starts SDL's text input for a field of `purpose` or stops it for none.
 fn text_input(video: &VideoSubsystem, window: &Window, purpose: InputPurpose) {
     let input_type = match purpose {
         InputPurpose::None => {

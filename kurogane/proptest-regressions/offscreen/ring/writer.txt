@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 2645d8ce1afb44f2d90be9d2809356b9745b976ac312ac36bf6a9c60c5502b43 # shrinks to steps = [Paint { x: 0, y: 0, width: 1, height: 1, value: 2 }, Paint { x: 0, y: 0, width: 1, height: 1, value: 2 }, Hold, Resize { which: 1, value: 2 }, Resize { which: 0, value: 2 }, Release, Paint { x: 0, y: 0, width: 1, height: 1, value: 2 }]

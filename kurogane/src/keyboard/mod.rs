@@ -1,10 +1,10 @@
-//! Keys by their W3C names, one vocabulary for every browser.
+//! Keys by their W3C names in one vocabulary for every browser.
 //!
-//! A key is two things. [`PhysicalCode`] names its place on the keyboard,
-//! the same in every layout. [`LogicalKey`] names what it means in the
-//! layout, the character it types or a named key such as `Enter`. Both
-//! follow the W3C `KeyboardEvent.code` and `KeyboardEvent.key` values, every
-//! one the specification lists and every one Chromium knows.
+//! A key is two things. [`PhysicalCode`] names its place on the keyboard
+//! (the same in every layout). [`LogicalKey`] names what it means in the
+//! layout (the character it types or a named key such as `Enter`). Both
+//! follow the W3C `KeyboardEvent.code` and `KeyboardEvent.key` values. They
+//! cover every value the specification lists and every one Chromium knows.
 
 mod logical_key;
 mod physical_code;

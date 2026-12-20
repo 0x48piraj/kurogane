@@ -12,17 +12,17 @@ use thiserror::Error;
 use crate::config::{CONFIG_FILE_NAME, MacosPackagingConfig, MacosPrivacyConfig};
 use crate::plist::Dict;
 
-/// Oldest macOS CEF runs on, as `CEF_TARGET_SDK` in CEF's
+/// Oldest macOS CEF runs on as `CEF_TARGET_SDK` in CEF's
 /// `cmake/cef_variables.cmake` names it. Raise it with a CEF update that
 /// raises CEF's.
 pub const CEF_MINIMUM_MACOS: MacosVersion = MacosVersion([13, 0, 0]);
 
-/// The CEF whose `CEF_TARGET_SDK` [`CEF_MINIMUM_MACOS`] was read from; a
-/// test fails once the CEF Kurogane builds with is another.
+/// CEF whose `CEF_TARGET_SDK` [`CEF_MINIMUM_MACOS`] was read from. A test
+/// fails once Kurogane builds with another CEF.
 #[cfg(test)]
 const CEF_MINIMUM_MACOS_CHECKED_FOR: &str = "156.0.15";
 
-/// The category of an application whose `[macos]` names none.
+/// Category of an application whose `[macos]` names none.
 const DEFAULT_CATEGORY: &str = "public.app-category.utilities";
 
 /// Apple's `LSApplicationCategoryType` values.
@@ -75,9 +75,9 @@ const CATEGORIES: [&str; 40] = [
 pub struct PrivacyUse {
     /// Its key in `[macos.privacy]`.
     pub key: &'static str,
-    /// The `Info.plist` key whose text macOS shows when it asks the user.
+    /// `Info.plist` key whose text macOS shows when it asks the user.
     pub usage_key: &'static str,
-    /// The entitlement a hardened-runtime signature needs for it.
+    /// Entitlement a hardened-runtime signature needs for it.
     pub entitlement: &'static str,
     /// What macOS shows when the application names no reason of its own.
     pub default_reason: &'static str,
@@ -141,7 +141,7 @@ impl fmt::Display for MacosVersion {
     }
 }
 
-/// A `[macos]` value the bundle cannot declare.
+/// Why the bundle cannot declare a `[macos]` value.
 #[derive(Debug, Error, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum MacosConfigError {
@@ -167,12 +167,12 @@ pub enum MacosConfigError {
     ControlInReason(&'static str),
 }
 
-/// What a macOS bundle declares, checked.
+/// What a macOS bundle declares once checked.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MacosSettings {
     pub minimum_system_version: MacosVersion,
     pub category: String,
-    /// Each device in [`PRIVACY_USES`] order, with the reason shown for it.
+    /// Each device in [`PRIVACY_USES`] order with the reason shown for it.
     pub reasons: Vec<(&'static PrivacyUse, String)>,
 }
 
@@ -236,7 +236,7 @@ impl MacosSettings {
 
     /// Sets the keys the application's `Info.plist` and every helper's
     /// share. They name the macOS it needs and why it uses each device. A
-    /// device is charged to whichever process asks for it, a helper too.
+    /// device is charged to whichever process asks for it (a helper too).
     pub fn declare(&self, plist: &mut Dict) {
         plist.set(
             "LSMinimumSystemVersion",
@@ -262,7 +262,7 @@ impl MacosSettings {
     }
 }
 
-/// The reason `[macos.privacy]` gives for `privacy`, read by its key. A
+/// Returns the reason `[macos.privacy]` gives for `privacy` under its key. A
 /// device in [`PRIVACY_USES`] without an arm here fails the tests; it never
 /// takes another device's reason.
 fn configured_reason<'a>(
@@ -352,7 +352,7 @@ mod tests {
             let settings = MacosSettings::resolve(&config(Some(text), None)).unwrap();
             assert_eq!(settings.minimum_system_version.to_string(), expected);
         }
-        // 12.10 is newer than 12.9, not older as text would have it
+        // Version 12.10 is newer than 12.9 although text sorts it older
         assert!("12.10".parse::<MacosVersion>() > "12.9".parse::<MacosVersion>());
 
         for text in ["12.7", "11.7", "10.15", "11"] {
@@ -430,7 +430,7 @@ mod tests {
     #[test]
     fn every_device_reads_its_own_key_in_the_privacy_table() {
         // A device added to PRIVACY_USES needs a [macos.privacy] key of the
-        // same name, and an arm in configured_reason
+        // same name and an arm in configured_reason
         let table = toml::to_string(&toml::Table::from_iter(PRIVACY_USES.iter().map(
             |privacy| {
                 let reason = format!("why the {}", privacy.key);

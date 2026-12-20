@@ -1,4 +1,4 @@
-//! Links and new windows, checked by hand.
+//! Links and new windows checked by hand.
 //!
 //! The page covers every way a page asks for a window or takes its own
 //! somewhere. What should happen shows next to each. The hooks let

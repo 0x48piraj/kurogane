@@ -1,3 +1,5 @@
+//! Allow roots and deny rules of a filesystem scope.
+//!
 //! [`Scope`] defines a resource boundary through literal allow roots and
 //! root-relative deny rules. Deny always wins.
 //!
@@ -24,12 +26,12 @@ mod glob;
 
 pub(crate) use glob::{Glob, Residual};
 
-/// How deep beneath its root an allow root reaches.
+/// Depth an allow root reaches beneath its directory.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Extent {
-    /// The root itself and its immediate children.
+    /// Root itself and its immediate children.
     Children,
-    /// The whole subtree.
+    /// Whole subtree.
     Subtree,
 }
 
@@ -39,7 +41,8 @@ impl Extent {
     }
 }
 
-/// Declares one scope inside [`FilesystemBuilder::scope`](crate::capability::FilesystemBuilder::scope).
+/// Builder of one scope inside
+/// [`FilesystemBuilder::scope`](crate::capability::FilesystemBuilder::scope).
 ///
 /// Methods only record; roots are opened and patterns checked when the
 /// `Filesystem` is built.
@@ -66,8 +69,8 @@ impl ScopeBuilder {
     }
 
     /// Denies a literal path and everything beneath it. The path is never a
-    /// pattern, whatever characters it contains. It must lie under one of
-    /// this scope's allow roots.
+    /// pattern whatever characters it contains. It must lie under one of this
+    /// scope's allow roots.
     pub fn deny_path(&mut self, path: impl AsRef<Path>) -> &mut Self {
         self.deny_paths.push(path.as_ref().to_path_buf());
         self
@@ -132,7 +135,7 @@ impl Scope {
         &self.roots
     }
 
-    /// Whether a deny glob reads the inverted fold (a `?` or a class).
+    /// Returns whether a deny glob reads the inverted fold (a `?` or a class).
     pub(crate) fn unfolds(&self) -> bool {
         self.roots.iter().any(|root| {
             root.deny
@@ -152,7 +155,7 @@ pub(crate) struct Root {
 }
 
 enum DenyRule {
-    /// A literal subtree, relative to the root's canonical location.
+    /// A literal subtree relative to the root's canonical location.
     Subtree(Vec<NameKey>),
     Glob(Glob),
 }
@@ -201,8 +204,8 @@ impl Root {
         &self.canonical
     }
 
-    /// Anchors an absolute request at this root; the relative tail and how
-    /// specific the matching alias is (longer wins), if the request lies
+    /// Anchors an absolute request at this root. Returns the relative tail and
+    /// how specific the matching alias is (longer wins) when the request lies
     /// under an alias within the root's extent.
     pub(crate) fn anchor(&self, volume: &NameKey, names: &[Name]) -> Option<(usize, RelPath)> {
         self.aliases
@@ -212,13 +215,13 @@ impl Root {
             .max_by_key(|(specificity, _)| *specificity)
     }
 
-    /// Whether a relative tail lies within the root's extent.
+    /// Returns whether the relative tail `rel` lies within the root's extent.
     pub(crate) fn admits(&self, rel: &RelPath) -> bool {
         self.extent.admits(rel.len())
     }
 
-    /// Whether a deny rule of this root covers `location`. Locations outside
-    /// the root are not this root's to judge.
+    /// Returns whether a deny rule of this root covers `location`. Locations
+    /// outside the root are not this root's to judge.
     pub(crate) fn denies(&self, location: &Location) -> bool {
         let Some(rel) = location.strip(&self.canonical) else {
             return false;
@@ -226,20 +229,20 @@ impl Root {
         self.deny.iter().any(|rule| rule.covers(rel))
     }
 
-    /// Whether this root's extent reaches `location`.
+    /// Returns whether this root's extent reaches `location`.
     pub(crate) fn reaches(&self, location: &Location) -> bool {
         location
             .strip(&self.canonical)
             .is_some_and(|rel| self.extent.admits(rel.len()))
     }
 
-    /// Whether this root reaches every descendant of `location`.
+    /// Returns whether this root reaches every descendant of `location`.
     pub(crate) fn reaches_beneath(&self, location: &Location) -> bool {
         self.extent == Extent::Subtree && location.strip(&self.canonical).is_some()
     }
 
-    /// Returns the deny subtrees lying strictly beneath `location`, each as
-    /// the suffix that remains below it. A move of `location` carries them.
+    /// Returns the deny subtrees lying strictly beneath `location` as the
+    /// suffixes that remain below it. A move of `location` carries them.
     pub(crate) fn enclosed_denies<'a>(&'a self, location: &Location) -> Vec<&'a [NameKey]> {
         let Some(rel) = location.strip(&self.canonical) else {
             return Vec::new();
@@ -257,8 +260,8 @@ impl Root {
             .collect()
     }
 
-    /// Each deny glob of this root with what it still requires beneath
-    /// `location`; nothing when `location` is not under this root.
+    /// Returns each deny glob of this root with what it still requires beneath
+    /// `location`. The list is empty when `location` is not under this root.
     pub(crate) fn glob_residuals(&self, location: &Location) -> Vec<(&Glob, Residual)> {
         let Some(rel) = location.strip(&self.canonical) else {
             return Vec::new();
@@ -273,9 +276,9 @@ impl Root {
     }
 }
 
-/// The canonical location of a deny path; its longest existing ancestor is
-/// canonicalized (resolving the same links and short names the roots were
-/// resolved through) and the missing tail appended.
+/// Returns the canonical location of a deny path. Its longest existing
+/// ancestor is canonicalized (resolving the same links and short names the
+/// roots were resolved through) and the missing tail is appended.
 fn deny_location(path: &Path) -> Option<Location> {
     let absolute = std::path::absolute(path).ok()?;
     let mut tail = Vec::new();

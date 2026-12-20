@@ -2,15 +2,15 @@
 //!
 //! - [`Name`]: one validated component. Only names parse; nothing downstream
 //!   re-validates strings.
-//! - [`RelPath`]: a validated path beneath an allow root (empty = the root).
-//! - [`NameKey`]: the comparison form of a component, folded as the platform's
-//!   filesystems compare names ([`Rules`]). It is case-folded on Windows and
-//!   case-, normalization- and ignorable-folded on macOS and Linux. Each fold
-//!   identifies at least the names the platform's filesystems treat as one.
-//!   Folding can only make a deny rule match more, never less.
-//!   Kernel paths are always built from raw names, never from keys.
-//! - [`Location`]: an absolute path as keys, used to compare roots, requests
-//!   and kernel-reported object locations.
+//! - [`RelPath`]: a validated path beneath an allow root (empty for the root).
+//! - [`NameKey`]: the comparison form of a component folded as the platform's
+//!   filesystems compare names ([`Rules`]). Windows keys are case-folded;
+//!   macOS and Linux keys are case-, normalization- and ignorable-folded. Each
+//!   fold identifies at least the names the platform's filesystems treat as
+//!   one. Folding can only make a deny rule match more and never less.
+//!   Kernel paths are always built from raw names and never from keys.
+//! - [`Location`]: an absolute path as keys for comparing roots, requests and
+//!   kernel-reported object locations.
 //!
 //! [`parse_request`] is the only entry point for renderer-supplied paths.
 
@@ -41,8 +41,8 @@ impl NameKey {
     }
 }
 
-/// Folds a Windows path component as `rules` compare names, for filesystem
-/// name matching. Unpaired surrogates are kept as 3-byte WTF-8 sequences,
+/// Folds a Windows path component as `rules` compare names for filesystem
+/// name matching. Unpaired surrogates are kept as 3-byte WTF-8 sequences
 /// between the folded runs of characters around them.
 #[cfg(windows)]
 pub(crate) fn fold(rules: Rules, component: &OsStr) -> Vec<u8> {
@@ -66,7 +66,7 @@ pub(crate) fn fold(rules: Rules, component: &OsStr) -> Vec<u8> {
     }
 }
 
-/// Folds a path component as `rules` compare names, for filesystem name
+/// Folds a path component as `rules` compare names for filesystem name
 /// matching. A name that is not UTF-8 is returned unchanged.
 #[cfg(not(windows))]
 pub(crate) fn fold(rules: Rules, component: &OsStr) -> Vec<u8> {
@@ -78,7 +78,7 @@ pub(crate) fn fold(rules: Rules, component: &OsStr) -> Vec<u8> {
     out
 }
 
-/// Takes folded characters as UTF-8 into a key's bytes.
+/// Sink taking folded characters as UTF-8 into a key's bytes.
 struct Utf8<'a>(&'a mut Vec<u8>);
 
 impl Extend<char> for Utf8<'_> {
@@ -90,10 +90,10 @@ impl Extend<char> for Utf8<'_> {
     }
 }
 
-/// One validated path component. It is not empty, not `.`/`..` and holds no
-/// separator or NUL. On Windows it is also a name Win32 neither rewrites nor
-/// reserves. It has no `<>:"|?*` or control characters (`:` would address an
-/// alternate data stream), no trailing dot or space and no device name.
+/// One validated path component. It is not empty, not `.` or `..` and holds
+/// no separator or NUL. On Windows it is also a name Win32 neither rewrites
+/// nor reserves. It has no `<>:"|?*` or control characters (`:` would address
+/// an alternate data stream), no trailing dot or space and no device name.
 #[derive(Clone, Debug)]
 pub(crate) struct Name {
     raw: OsString,
@@ -182,8 +182,8 @@ fn has_short_name_shape(name: &str) -> bool {
 }
 
 /// Returns whether `raw` names a Windows device (`CON`, `nul.txt`,
-/// `COM1 .log`). It compares the part before the first dot without its
-/// trailing spaces and ignores case.
+/// `COM1 .log`). Only the part before the first dot counts; its trailing
+/// spaces and case are ignored.
 #[cfg(windows)]
 fn is_device_name(raw: &OsStr) -> bool {
     const DEVICES: &[&str] = &["CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$"];
@@ -217,15 +217,16 @@ impl RelPath {
         self.0.len()
     }
 
-    /// The parent directory and the final name; `None` for the root itself.
+    /// Returns the parent directory and the final name or `None` for the root
+    /// itself.
     pub(crate) fn split_leaf(&self) -> Option<(RelPath, &Name)> {
         let (leaf, parent) = self.0.split_last()?;
         Some((RelPath(parent.to_vec()), leaf))
     }
 }
 
-/// An absolute path as keys. `volume` is empty on Unix, `C:` or
-/// `\\SERVER\SHARE` (folded) on Windows.
+/// An absolute path as keys. A Unix `volume` is empty; a Windows one is `C:`
+/// or `\\SERVER\SHARE` (folded).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Location {
     volume: NameKey,
@@ -264,7 +265,7 @@ impl Location {
         &self.keys
     }
 
-    /// This location extended by `tail`.
+    /// Returns this location extended by `tail`.
     pub(crate) fn join<'k>(&self, tail: impl IntoIterator<Item = &'k NameKey>) -> Location {
         let mut keys = self.keys.clone();
         keys.extend(tail.into_iter().cloned());
@@ -274,7 +275,7 @@ impl Location {
         }
     }
 
-    /// The keys of `self` beneath `base`, on a component boundary.
+    /// Returns the keys of `self` beneath `base` on a component boundary.
     pub(crate) fn strip(&self, base: &Location) -> Option<&[NameKey]> {
         if self.volume != base.volume || !self.keys.starts_with(&base.keys) {
             return None;
@@ -282,7 +283,8 @@ impl Location {
         Some(&self.keys[base.keys.len()..])
     }
 
-    /// The request names beneath this location, if the request lies under it.
+    /// Returns the request names beneath this location when the request lies
+    /// under it.
     pub(crate) fn relative(&self, volume: &NameKey, names: &[Name]) -> Option<RelPath> {
         if &self.volume != volume || names.len() < self.keys.len() {
             return None;
@@ -322,7 +324,7 @@ fn volume_key(prefix: Prefix<'_>, trusted: bool) -> Option<NameKey> {
     Some(NameKey::of(OsStr::new(&text)))
 }
 
-/// The most components a single request may resolve to. Beyond this a
+/// Most components a single request may resolve to. Beyond this a
 /// request is rejected before it reaches the scope matcher whose evaluation
 /// is super-linear in path depth and runs on the single filesystem worker.
 /// No legitimate path is anywhere near this deep; the cap bounds both the
@@ -336,7 +338,7 @@ pub(crate) enum Request {
         volume: NameKey,
         names: Vec<Name>,
     },
-    /// Anchored at the origin's single allow root.
+    /// Path anchored at the origin's single allow root.
     Relative(RelPath),
 }
 

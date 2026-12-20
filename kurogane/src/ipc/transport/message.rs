@@ -14,7 +14,8 @@ pub const SHM_THRESHOLD: usize = if cfg!(target_os = "windows") {
     96 * 1024
 };
 
-/// Name of every IPC message, either way. The envelope says what it is.
+/// Name of every IPC message in either direction. The envelope says what it
+/// is.
 pub const IPC_MESSAGE: &str = "kurogane_ipc";
 
 /// Returns whether `message` is one of Kurogane's IPC messages.
@@ -26,7 +27,7 @@ pub fn is_ipc_message(message: &ProcessMessage) -> bool {
 
 /// A message received over CEF with its envelope and its payload.
 ///
-/// An inline payload is read in place, in the message that holds it. Where
+/// An inline payload is read in place in the message that holds it. Where
 /// a shared-memory payload lives depends on who sent it. A sandboxed
 /// renderer's is copied ([`receive_from_renderer`]); the browser's stays in
 /// its region and is read in place ([`receive_from_browser`]).
@@ -40,11 +41,11 @@ pub struct ReceivedMessage {
 enum Bytes {
     /// A region copied out of shared memory.
     Owned(Vec<u8>),
-    /// A region at least an envelope long, read in place.
+    /// A region at least an envelope long that is read in place.
     Shared(SharedMemoryRegion),
-    /// An inline payload, read in place. CEF deserialized it into this
-    /// process's own memory, which no other process writes. The message
-    /// keeps it alive.
+    /// An inline payload read in place. CEF deserialized it into this
+    /// process's own memory; no other process writes that memory. The
+    /// message keeps it alive.
     Inline {
         _message: ProcessMessage,
         payload: BinaryValue,
@@ -57,7 +58,7 @@ enum Bytes {
 pub enum FromRenderer {
     /// A message within [`PAGE_PAYLOAD_MAX`].
     Message(ReceivedMessage),
-    /// A message past [`PAGE_PAYLOAD_MAX`], refused unread. Only its
+    /// A message past [`PAGE_PAYLOAD_MAX`] that is refused unread. Only its
     /// envelope was read.
     Oversized(Envelope),
 }
@@ -71,19 +72,20 @@ impl FromRenderer {
     }
 }
 
-/// Whether the renderers run in Chromium's sandbox, which decides whether
-/// the browser copies their shared memory ([`receive_from_renderer`]).
+/// Whether the renderers run in Chromium's sandbox. That decides whether the
+/// browser copies their shared memory ([`receive_from_renderer`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum RendererSandbox {
     /// A renderer is a security boundary. Its shared memory is copied.
     Sandboxed,
     /// A compromised renderer already runs with the user's rights. Its
-    /// shared memory is read in place, as the browser's is.
+    /// shared memory is read in place like the browser's.
     Unsandboxed,
 }
 
 impl RendererSandbox {
-    /// Exhaustive; a new sandbox mode decides whether it copies.
+    /// Returns `mode` as a renderer sandbox. The match is exhaustive; a new
+    /// sandbox mode decides whether it copies.
     pub(crate) fn of(mode: SandboxMode) -> Self {
         match mode {
             SandboxMode::Chromium => Self::Sandboxed,
@@ -103,7 +105,7 @@ impl ReceivedMessage {
             Bytes::Inline { payload, .. } => raw_bytes(payload),
             Bytes::Empty => &[],
             Bytes::Shared(region) => {
-                // SAFETY: only shared_message makes a Shared, whose callers
+                // SAFETY: only shared_message makes a Shared; its callers
                 // stand for the region (see receive_from_browser and
                 // receive_from_renderer)
                 let bytes = unsafe { in_place(region) };
@@ -114,13 +116,13 @@ impl ReceivedMessage {
 }
 
 /// Receives a message from the browser on the renderer's side. A shared
-/// region is read in place, which saves a copy of every large response and
+/// region is read in place. That saves a copy of every large response and
 /// stream chunk the page receives.
 ///
 /// # Safety
 ///
-/// `message` must come from the browser, as every message a renderer
-/// receives does. The browser is the only process that wrote the region.
+/// `message` must come from the browser like every message a renderer
+/// receives. The browser is the only process that wrote the region.
 /// CEF's shared message builder gives up its view when it sends the
 /// message. Nothing writes the region while this process reads it.
 pub unsafe fn receive_from_browser(message: &ProcessMessage) -> Option<ReceivedMessage> {
@@ -133,21 +135,21 @@ pub unsafe fn receive_from_browser(message: &ProcessMessage) -> Option<ReceivedM
 
 /// Receives a message from a renderer on the browser's side.
 ///
-/// A sandboxed renderer's shared region is copied once, here. The renderer
+/// A sandboxed renderer's shared region is copied once here. The renderer
 /// is a security boundary then. A compromised one could keep writing its
 /// side of the region (CEF maps it writable in both processes). The copy
 /// lets the ACL and the subsystem that runs the message read the same
 /// bytes. Nothing in the browser borrows memory another process writes.
 ///
-/// An unsandboxed renderer's region is read in place, as a renderer reads
-/// the browser's. An honest renderer gave up its view when it sent it. A
+/// An unsandboxed renderer's region is read in place the way a renderer
+/// reads the browser's. An honest renderer gave up its view when it sent it. A
 /// compromised one already runs with the user's rights and could write this
 /// process's memory directly. The copy would protect nothing and cost every
 /// large upload.
 ///
 /// A message past [`PAGE_PAYLOAD_MAX`] is refused in either mode before its
-/// payload is read or copied. The renderer picks a region's size, so a page
-/// with no rights cannot make the browser allocate it.
+/// payload is read or copied. The renderer picks a region's size. A page
+/// with no rights thus cannot make the browser allocate it.
 pub fn receive_from_renderer(
     message: &ProcessMessage,
     sandbox: RendererSandbox,
@@ -168,7 +170,7 @@ pub fn receive_from_renderer(
     let received = match sandbox {
         RendererSandbox::Sandboxed => {
             // SAFETY: CEF keeps the region mapped for `size()` bytes while
-            // `region` lives, past this call
+            // `region` lives (past this call)
             let (envelope, payload) =
                 unsafe { copy_shared(region.memory() as *const u8, region.size()) }?;
             ReceivedMessage {
@@ -177,8 +179,8 @@ pub fn receive_from_renderer(
             }
         }
         // SAFETY: deliberately weaker than shared_message asks. Only a
-        // compromised renderer could still write the region, and unsandboxed
-        // it could already write this process's memory directly
+        // compromised renderer could still write the region; unsandboxed it
+        // could already write this process's memory directly
         RendererSandbox::Unsandboxed => unsafe { shared_message(region) }?,
     };
     Some(FromRenderer::Message(received))
@@ -190,12 +192,12 @@ fn exceeds_page_limit(size: usize) -> bool {
     size.saturating_sub(ENVELOPE_SIZE) > PAGE_PAYLOAD_MAX
 }
 
-/// A message left in its shared region, to be read in place.
+/// Message left in its shared region to be read in place.
 ///
 /// # Safety
 ///
-/// As for [`in_place`]. No other process may write the region while the
-/// message lives.
+/// As for [`in_place`]. The region must stay unwritten by other processes
+/// while the message lives.
 unsafe fn shared_message(region: SharedMemoryRegion) -> Option<ReceivedMessage> {
     // SAFETY: the caller's guarantee
     let (envelope, _) = parse_envelope(unsafe { in_place(&region) })?;
@@ -205,28 +207,28 @@ unsafe fn shared_message(region: SharedMemoryRegion) -> Option<ReceivedMessage> 
     })
 }
 
-/// The message's shared-memory region, when it has one that is mapped and
-/// holds at least an envelope.
+/// Returns the shared-memory region of `message` when it has one that is
+/// mapped and holds at least an envelope.
 fn shared_region(message: &ProcessMessage) -> Option<SharedMemoryRegion> {
     message.shared_memory_region().filter(|region| {
         region.is_valid() != 0 && region.size() >= ENVELOPE_SIZE && !region.memory().is_null()
     })
 }
 
-/// The bytes of a shared region, in place.
+/// Returns the bytes of shared region `region` in place.
 ///
 /// # Safety
 ///
-/// No other process may write the region while the returned slice lives.
-/// It must be one the browser sent (see [`receive_from_browser`]). A
+/// `region` must stay unwritten by other processes while the returned slice
+/// lives. It must be one the browser sent (see [`receive_from_browser`]). A
 /// sandboxed renderer's region is copied instead ([`copy_shared`]).
 unsafe fn in_place(region: &SharedMemoryRegion) -> &[u8] {
     let base = region.memory() as *const u8;
     if base.is_null() {
         return &[];
     }
-    // SAFETY: `region` keeps `size()` bytes mapped while it lives, which the
-    // slice cannot outlive; the caller guarantees that nothing writes them
+    // SAFETY: `region` keeps `size()` bytes mapped while it lives and the
+    // slice cannot outlive it; the caller guarantees that nothing writes them
     unsafe { std::slice::from_raw_parts(base, region.size()) }
 }
 
@@ -243,16 +245,16 @@ unsafe fn copy_envelope(base: *const u8) -> Option<Envelope> {
         return None;
     }
     let mut header = [0u8; ENVELOPE_SIZE];
-    // SAFETY: the caller guarantees ENVELOPE_SIZE readable bytes at `base`,
-    // and `header` is a buffer of its own. A sender still writing makes this
-    // a racy read of plain bytes. Chromium accepts that for shared memory;
-    // copy first, then validate the copy
+    // SAFETY: the caller guarantees ENVELOPE_SIZE readable bytes at `base`;
+    // `header` is a buffer of its own. A sender still writing makes this a
+    // racy read of plain bytes. Chromium accepts that for shared memory; copy
+    // first and validate the copy after
     unsafe { std::ptr::copy_nonoverlapping(base, header.as_mut_ptr(), ENVELOPE_SIZE) };
     parse_envelope(&header).map(|(envelope, _)| envelope)
 }
 
-/// Copies a shared-memory message (its envelope, then its payload) out of
-/// its region.
+/// Copies a shared-memory message (its envelope then its payload) out of its
+/// region.
 ///
 /// # Safety
 ///
@@ -263,15 +265,15 @@ unsafe fn copy_shared(base: *const u8, len: usize) -> Option<(Envelope, Vec<u8>)
     if base.is_null() || len < ENVELOPE_SIZE {
         return None;
     }
-    // SAFETY: the caller guarantees `len` readable bytes at `base`, at least
-    // an envelope's. A malformed message costs no copy; the envelope is
+    // SAFETY: the caller guarantees `len` readable bytes at `base` (at least
+    // an envelope's). A malformed message costs no copy; the envelope is
     // validated before the payload is copied
     let envelope = unsafe { copy_envelope(base) }?;
     let size = len - ENVELOPE_SIZE;
     let mut payload = Vec::with_capacity(size);
-    // SAFETY: as above for the source; `payload` has room for `size` bytes,
-    // which the copy initializes before set_len exposes them. The buffer is
-    // not zeroed first: every byte is written by the copy
+    // SAFETY: as above for the source; `payload` has room for `size` bytes
+    // and the copy initializes them before set_len exposes them. The buffer
+    // is not zeroed first; the copy writes every byte
     unsafe {
         std::ptr::copy_nonoverlapping(base.add(ENVELOPE_SIZE), payload.as_mut_ptr(), size);
         payload.set_len(size);
@@ -302,7 +304,7 @@ pub fn build_message_parts(envelope: &Envelope, parts: &[&[u8]]) -> Option<Proce
 }
 
 /// Builds an inline ProcessMessage with the envelope's bytes in one binary
-/// value, the payload in a second. CEF converts every ListValue entry on
+/// value and the payload in a second. CEF converts every ListValue entry on
 /// both sides. Two entries cost less than an int per envelope field.
 fn build_inline_parts(envelope: &Envelope, parts: &[&[u8]]) -> Option<ProcessMessage> {
     let msg = process_message_create(&CefString::from(IPC_MESSAGE))?;
@@ -339,9 +341,9 @@ fn build_shm_parts(envelope: &Envelope, parts: &[&[u8]]) -> Option<ProcessMessag
 
     // SAFETY: `builder.memory()` remains valid and writable for `total_size`
     // bytes throughout `builder`'s lifetime. Total written bytes (`ENVELOPE_SIZE`
-    // plus payload parts) equal `total_size` keeping all offsets strictly in bounds.
-    // Sources are distinct Rust buffers outside the newly mapped region, satisfying
-    // `copy_nonoverlapping`.
+    // plus payload parts) equal `total_size` and keep all offsets strictly in
+    // bounds. Sources are distinct Rust buffers outside the newly mapped region
+    // as `copy_nonoverlapping` requires
     unsafe {
         let ptr = builder.memory() as *mut u8;
         let env_bytes = encode_envelope_bytes(envelope);
@@ -356,8 +358,8 @@ fn build_shm_parts(envelope: &Envelope, parts: &[&[u8]]) -> Option<ProcessMessag
     builder.build()
 }
 
-/// A message sent inline, its envelope's bytes then the payload when it has
-/// one, both read in place.
+/// Receives a message sent inline. Its envelope's bytes and its payload (when
+/// it has one) are both read in place.
 fn receive_inline(message: &ProcessMessage) -> Option<ReceivedMessage> {
     let args = message.argument_list()?;
     let header = args.binary(0)?;
@@ -375,16 +377,16 @@ fn receive_inline(message: &ProcessMessage) -> Option<ReceivedMessage> {
     Some(ReceivedMessage { envelope, bytes })
 }
 
-/// Returns the bytes of a binary value, in place.
+/// Returns the bytes of `binary` in place.
 fn raw_bytes(binary: &BinaryValue) -> &[u8] {
     let data = binary.raw_data() as *const u8;
     let size = binary.size();
     if data.is_null() || size == 0 {
         return &[];
     }
-    // SAFETY: CEF keeps `size` bytes at `raw_data` while the value lives,
-    // which the slice cannot outlive; a received value's bytes are this
-    // process's own copy, which nothing writes
+    // SAFETY: CEF keeps `size` bytes at `raw_data` while the value lives and
+    // the slice cannot outlive it; a received value's bytes are this
+    // process's own copy that nothing writes
     unsafe { std::slice::from_raw_parts(data, size) }
 }
 
@@ -404,7 +406,7 @@ mod tests {
     }
 
     fn copied(region: &[u8]) -> Option<(Envelope, Vec<u8>)> {
-        // SAFETY: `region` is readable for its length during the call.
+        // SAFETY: `region` is readable for its length during the call
         unsafe { copy_shared(region.as_ptr(), region.len()) }
     }
 
@@ -419,7 +421,7 @@ mod tests {
         }
         assert!(copied(&region[..ENVELOPE_SIZE - 1]).is_none());
         assert!(copied(&[]).is_none());
-        // SAFETY: a null pointer is refused before it is read.
+        // SAFETY: a null pointer is refused before it is read
         assert!(unsafe { copy_shared(std::ptr::null(), 64) }.is_none());
     }
 
@@ -445,7 +447,7 @@ mod tests {
             decoded.map(|e| (e.subsystem, e.opcode, e.correlation_id)),
             Some((1, 2, 7))
         );
-        // SAFETY: a null pointer is refused before it is read.
+        // SAFETY: a null pointer is refused before it is read
         assert!(unsafe { copy_envelope(std::ptr::null()) }.is_none());
     }
 }

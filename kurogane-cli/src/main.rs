@@ -1,7 +1,7 @@
 //! Kurogane command-line entry point.
 //!
 //! Defines the CLI surface and dispatches each subcommand to its
-//! corresponding command implementations.
+//! implementation.
 
 use clap::{Parser, Subcommand};
 use std::ffi::OsString;
@@ -74,14 +74,14 @@ struct Cli {
 enum Commands {
     /// Install the Chromium runtime the project uses.
     ///
-    /// Outside a project, installs the version this CLI was built with.
+    /// Outside a project it installs the version this CLI was built with.
     Install,
-    /// Run the application, installing its Chromium runtime when missing.
+    /// Run the application and install its Chromium runtime when missing.
     Dev,
-    /// Run the application with Cargo, installing its Chromium runtime when
+    /// Run the application with Cargo and install its Chromium runtime when
     /// missing.
     ///
-    /// Unlike `dev`, this command passes arguments directly to Cargo.
+    /// Unlike `dev` this command passes arguments directly to Cargo.
     #[command(disable_help_flag = true)]
     Run {
         /// Arguments for Cargo. Those after `--` reach the application.
@@ -120,12 +120,12 @@ enum Commands {
         #[arg(long)]
         language: Option<String>,
 
-        /// Use a template from a local path, git URL or cargo-generate
-        /// shorthand such as gh:owner/repository.
+        /// Template as a local path, git URL or cargo-generate shorthand such
+        /// as gh:owner/repository.
         #[arg(long, conflicts_with = "starter")]
         template: Option<String>,
 
-        /// Read placeholder values from this TOML file.
+        /// TOML file of placeholder values.
         #[arg(long, value_name = "FILE")]
         values: Option<PathBuf>,
 
@@ -149,8 +149,8 @@ enum Commands {
     },
     /// Remove the project's dist/ and Kurogane's caches.
     Clean {
-        /// `all` also removes tanso's shared Chromium installation, build tools
-        /// and every application profile.
+        /// Cleanup scope. `all` also removes tanso's shared Chromium
+        /// installation, build tools and every application profile.
         #[arg(value_parser = ["all"])]
         target: Option<String>,
 
@@ -188,8 +188,8 @@ enum SelfCommand {
     /// Remove an installer-managed Kurogane installation.
     ///
     /// Removes the CLI, PATH setup, Kurogane's caches and tanso's shared
-    /// Chromium runtimes, which other tanso projects use too. Application
-    /// profiles and unmanaged installations are preserved.
+    /// Chromium runtimes. Other tanso projects use those runtimes too.
+    /// Application profiles and unmanaged installations are preserved.
     Uninstall {
         /// Accept the confirmation without prompting.
         #[arg(long)]
@@ -215,8 +215,8 @@ fn ci_requested(flag: bool, ci: Option<&std::ffi::OsStr>) -> bool {
 
 /// Returns `run`'s arguments for Cargo as they were `given`.
 ///
-/// Clap takes a `--` that comes first as its own separator, while Cargo
-/// needs it to tell the application's arguments from its own.
+/// Clap takes a `--` that comes first as its own separator. Cargo needs it to
+/// tell the application's arguments from its own.
 fn cargo_args(parsed: Vec<OsString>, given: impl IntoIterator<Item = OsString>) -> Vec<OsString> {
     let separator_first = given
         .into_iter()
@@ -295,7 +295,8 @@ fn main() -> anyhow::Result<()> {
 mod tests {
     use super::*;
 
-    /// Returns a `CI` value as providers set it, not as Clap's bool parser reads it.
+    /// Returns a `CI` value as providers set it rather than as Clap's bool
+    /// parser reads it.
     fn ci(value: Option<&str>) -> Option<&std::ffi::OsStr> {
         value.map(std::ffi::OsStr::new)
     }

@@ -7,7 +7,7 @@
 //! CLI where a child process failure becomes an `anyhow` error and the
 //! process exits `1`. Collapsing errors to `1` destroys valuable signals.
 //!
-//! Once control passes to the user's program, the program owns the exit code.
+//! The user's program owns the exit code once control passes to it.
 
 use anyhow::Result;
 use cargo_metadata::{Metadata, Package, Target, TargetKind};
@@ -27,10 +27,10 @@ pub(crate) fn find_target(package: &Package, kind: TargetKind) -> Option<&Target
         .find(|target| target.kind.contains(&kind))
 }
 
-/// Runs the application in the shape its sandbox needs, on `cef`.
+/// Runs the application on `cef` in the shape its sandbox needs.
 ///
-/// Reads `kurogane.toml` from the project root; only `sandbox = true` on
-/// Windows changes the shape, see [`crate::sandbox`].
+/// Reads `kurogane.toml` from the project root. Only `sandbox = true` on
+/// Windows changes the shape (see [`crate::sandbox`]).
 pub(crate) fn run_app(
     metadata: &Metadata,
     cef: &Path,
@@ -63,7 +63,7 @@ fn cargo_run(cargo_args: &[OsString]) -> Result<ExitStatus> {
     Ok(cmd.status()?)
 }
 
-/// Terminates the process, preserving the child's exit status.
+/// Terminates the process with the child's exit status.
 pub(crate) fn exit_with(status: ExitStatus) -> ! {
     use std::io::Write;
 
@@ -89,7 +89,7 @@ fn exit_code(status: ExitStatus) -> i32 {
     status.code().unwrap_or(1)
 }
 
-/// Formats an argument vector for display.
+/// Returns `args` as one space-separated string for display.
 pub(crate) fn describe_args(args: &[OsString]) -> String {
     args.iter()
         .map(|arg| arg.to_string_lossy().into_owned())
@@ -97,7 +97,7 @@ pub(crate) fn describe_args(args: &[OsString]) -> String {
         .join(" ")
 }
 
-/// Renders an exit status for a human-readable message.
+/// Returns `status` as text for a human-readable message.
 pub(crate) fn describe_status(status: &ExitStatus) -> String {
     status
         .code()
@@ -116,7 +116,8 @@ pub(crate) fn split_cargo_args(args: &[OsString]) -> (&[OsString], &[OsString]) 
     }
 }
 
-/// Strips any caller-supplied `--message-format` from build arguments.
+/// Returns the build arguments `args` without a caller-supplied
+/// `--message-format`.
 ///
 /// Cargo rejects multiple format flags. A build whose artifacts are read back
 /// needs JSON output of its own.

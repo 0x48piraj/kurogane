@@ -2,15 +2,15 @@
 
 #[derive(Debug)]
 pub(crate) struct RenderingEnvironment {
-    /// True when the GPU appears to be a virtual device
+    /// Whether the GPU appears to be a virtual device.
     pub virtualization: bool,
 }
 
 impl RenderingEnvironment {
-    /// Detect the current GPU environment
+    /// Detects the current GPU environment.
     pub(crate) fn detect() -> Self {
         Self {
-            virtualization: detect_virtual_gpu(), // TODO: optimize for wsl
+            virtualization: detect_virtual_gpu(), // TODO optimize for WSL
         }
     }
 }

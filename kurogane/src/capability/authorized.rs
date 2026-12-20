@@ -12,11 +12,12 @@
 //! 5. The object is opened beneath the selected root handle and its
 //!    kernel-reported location is checked against the deny rules again before
 //!    it is read, written or modified. [`Denial::ObjectLocation`] catches
-//!    aliases such as 8.3 names and case variants on Windows.
+//!    Windows aliases such as 8.3 names and case variants.
 //!
 //! [`AuthorizedFs`] is the typed authority for an origin and can only be
 //! minted by [`Filesystem::authorize`]. [`Scope`] defines the allowed roots
-//! and deny rules; [`SafeRoot`] and [`Dir`] provide kernel-confined access.
+//! and deny rules; [`SafeRoot`](super::safe::SafeRoot) and [`Dir`] provide
+//! kernel-confined access.
 
 use std::collections::HashMap;
 use std::fs::File;
@@ -55,7 +56,7 @@ pub struct Filesystem {
     grants: Vec<Grant>,
     max_file_size: u64,
     allow_hard_links: bool,
-    /// Every capability each origin holds, across its grants.
+    /// Every capability each origin holds across its grants.
     access: HashMap<Origin, FsAccess>,
 }
 
@@ -84,7 +85,7 @@ pub struct FilesystemBuilder {
 
 impl FilesystemBuilder {
     fn new() -> Self {
-        // Distinguishes builders so a ScopeId cannot cross between them.
+        // Distinguishes builders so a ScopeId cannot cross between them
         static NEXT_ID: AtomicU64 = AtomicU64::new(0);
         FilesystemBuilder {
             id: NEXT_ID.fetch_add(1, Ordering::Relaxed),
@@ -100,9 +101,9 @@ impl FilesystemBuilder {
     /// writes, copies or measures its contents. Its other names may lie
     /// outside every root or under a deny rule and no platform can tell the
     /// location re-check which. Enable only when the roots hold multiply
-    /// linked files by design (a pnpm store, a local `git clone`) and nobody
-    /// untrusted can create links in them. Listing, removing and renaming a
-    /// link's name are unaffected either way.
+    /// linked files by design (a pnpm store or a local `git clone` for
+    /// example) and nobody untrusted can create links in them. Listing,
+    /// removing and renaming a link's name are unaffected either way.
     pub fn allow_hard_links(&mut self, allow: bool) -> &mut Self {
         self.allow_hard_links = allow;
         self
@@ -111,9 +112,9 @@ impl FilesystemBuilder {
     /// Caps the bytes `read_file` returns and `write_file` accepts
     /// ([`FsError::TooLarge`] beyond it). A whole file travels in one IPC
     /// message and is held in memory by both processes. The cap bounds what
-    /// one renderer call can cost until file transfers stream.
-    /// Defaults to [`Filesystem::DEFAULT_MAX_FILE_SIZE`]. `copy_file`
-    /// stays in the browser process and is not capped.
+    /// one renderer call can cost until file transfers stream. Defaults to
+    /// [`Filesystem::DEFAULT_MAX_FILE_SIZE`]. `copy_file` stays in the browser
+    /// process and is not capped.
     pub fn max_file_size(&mut self, bytes: u64) -> &mut Self {
         self.max_file_size = bytes;
         self
@@ -135,8 +136,8 @@ impl FilesystemBuilder {
         }
     }
 
-    /// Grants `access` over `scope` to `origin`, matched exactly. Several
-    /// grants to one origin combine.
+    /// Grants `access` over `scope` to `origin`. The origin matches exactly;
+    /// several grants to one origin combine.
     pub fn grant(&mut self, origin: Origin, scope: ScopeId, access: FsAccess) -> &mut Self {
         self.grants.push((origin, scope, access));
         self
@@ -146,11 +147,12 @@ impl FilesystemBuilder {
     ///
     /// # Errors
     ///
-    /// Returns [`FsConfigError`] for a scope handle from another builder, a
-    /// grant to the opaque origin, a malformed deny glob, a deny path outside
-    /// its scope's roots, or an allow root that cannot be opened as a
-    /// directory (including every root on platforms without a safe-open
-    /// backend).
+    /// [`FsConfigError::ForeignScope`] for a scope handle from another builder.
+    /// [`FsConfigError::OpaqueOrigin`] for a grant to the opaque origin.
+    /// [`FsConfigError::InvalidGlob`] for a malformed deny glob.
+    /// [`FsConfigError::DenyOutsideRoots`] for a deny path outside its scope's
+    /// roots. [`FsConfigError::Root`] for an allow root that cannot be opened
+    /// as a directory (every root on platforms without a safe-open backend).
     pub fn build(self) -> Result<Filesystem, FsConfigError> {
         let mut grants = Vec::with_capacity(self.grants.len());
         for (origin, scope, access) in self.grants {
@@ -201,11 +203,12 @@ impl Filesystem {
 
     /// Starts building the inverted fold on a thread of its own when a deny
     /// glob reads it (a `?` or a class). The fold is then ready before the
-    /// page can send a request. A request that came sooner would wait only for the
-    /// rest; one that needs no such glob never waits.
+    /// page can send a request. A request that came sooner would wait only
+    /// for the rest; one that needs no such glob never waits.
     pub(crate) fn prepare_matching(&self) {
         if self.scopes.iter().any(Scope::unfolds) {
-            // Failing to start leaves it to the first match, as without this
+            // A thread that fails to start leaves the build to the first match
+            // as without this
             let _ = std::thread::Builder::new()
                 .name("kurogane-fold".to_owned())
                 .spawn(|| {
@@ -214,19 +217,20 @@ impl Filesystem {
         }
     }
 
-    /// Every capability `origin` holds across its grants; `NONE` without one.
-    /// Lets a request be refused before it is copied or queued.
+    /// Returns every capability `origin` holds across its grants or `NONE`
+    /// without one. It lets a request be refused before it is copied or
+    /// queued.
     pub(crate) fn access_of(&self, origin: &Origin) -> FsAccess {
         self.access.get(origin).copied().unwrap_or(FsAccess::NONE)
     }
 
-    /// The transfer limit of [`FilesystemBuilder::max_file_size`].
+    /// Transfer limit of [`FilesystemBuilder::max_file_size`].
     pub(crate) fn max_file_size(&self) -> u64 {
         self.max_file_size
     }
 
-    /// Mints the typed authority for `origin`, or `None` when it holds no
-    /// grant. This is the only origin-dependent decision in the layer.
+    /// Mints the typed authority for `origin` or returns `None` when it holds
+    /// no grant. This is the only origin-dependent decision in the layer.
     pub fn authorize(&self, origin: &Origin) -> Option<AuthorizedFs<'_>> {
         let grants: Vec<_> = self
             .grants
@@ -242,16 +246,15 @@ impl Filesystem {
     }
 }
 
-/// The authority of one origin. Every operation runs the decision rules in
-/// the module documentation; nothing else reaches the filesystem for a
-/// renderer.
+/// Authority of one origin. Every operation runs the decision rules in the
+/// module documentation; nothing else reaches the filesystem for a renderer.
 pub struct AuthorizedFs<'a> {
     grants: Vec<(&'a Scope, FsAccess)>,
     max_file_size: u64,
     allow_hard_links: bool,
 }
 
-/// A request resolved against one root. Not an authority by itself.
+/// A request resolved against one root. It is not an authority by itself.
 struct Target<'a> {
     root: &'a Root,
     rel: RelPath,
@@ -265,7 +268,7 @@ impl Target<'_> {
     }
 }
 
-/// An existing file, verified for [`AuthorizedFs::write_file`] and replaced
+/// An existing file verified for [`AuthorizedFs::write_file`] and replaced
 /// whole by [`Existing::replace`].
 struct Existing {
     dir: Dir,
@@ -274,14 +277,14 @@ struct Existing {
 }
 
 impl Existing {
-    /// Writes `contents` to a new file in the same directory, then renames it
-    /// over the existing one. Until the rename the existing file is untouched,
-    /// so a write that fails part-way (a full disk, the process ending) leaves
-    /// its old contents; the new file is removed on failure.
+    /// Writes `contents` to a new file in the same directory and renames it
+    /// over the existing one. The existing file is untouched until the
+    /// rename. A write that fails part-way (a full disk or the process ending)
+    /// leaves its old contents; the new file is removed on failure.
     fn replace(self, contents: &[u8]) -> Result<(), FsError> {
         let temp = temp_name();
         let mut file = self.dir.create_file(&temp, Create::New)?;
-        // Not synced: a disk flush per write would cost every fs.write_file,
+        // Not synced; a disk flush per write would cost every fs.write_file
         // and an OS crash can lose a write here as it could before
         let written = file
             .write_all(contents)
@@ -293,7 +296,7 @@ impl Existing {
         if replaced.is_err()
             && let Ok(entry) = self.dir.entry(&temp)
         {
-            // Best effort: the error reported is the write's, and a new file
+            // Best effort; the error reported is the write's and a new file
             // left behind holds nothing the existing one lost
             let _ = entry.remove();
         }
@@ -302,8 +305,8 @@ impl Existing {
 }
 
 /// Renames `temp` in `dir` over `leaf`. A sharing violation is retried after
-/// each of [`HELD_PAUSES`], since another program can hold the file for a
-/// moment as it scans a new write.
+/// each of [`HELD_PAUSES`]; another program can hold the file for a moment as
+/// it scans a new write.
 fn rename_over(dir: &Dir, temp: &Name, leaf: &Name) -> Result<(), FsError> {
     let mut pauses = HELD_PAUSES.iter();
     loop {
@@ -316,7 +319,7 @@ fn rename_over(dir: &Dir, temp: &Name, leaf: &Name) -> Result<(), FsError> {
 }
 
 /// Pauses between renames of a write's new file over a file another program
-/// holds, about half a second in all.
+/// holds (about half a second in all).
 const HELD_PAUSES: [Duration; 5] = [
     Duration::from_millis(10),
     Duration::from_millis(20),
@@ -325,23 +328,23 @@ const HELD_PAUSES: [Duration; 5] = [
     Duration::from_millis(300),
 ];
 
-/// Returns whether `err` is a sharing violation, which a program holding the
-/// file without delete sharing (an antivirus scan, the search indexer)
-/// causes on Windows.
+/// Returns whether `err` is a sharing violation. On Windows a program holding
+/// the file without delete sharing (an antivirus scan or the search indexer
+/// for example) causes one.
 #[cfg(windows)]
 fn held_elsewhere(err: &FsError) -> bool {
     use windows_sys::Win32::Foundation::ERROR_SHARING_VIOLATION;
     matches!(err, FsError::Io(e) if e.raw_os_error() == Some(ERROR_SHARING_VIOLATION as i32))
 }
 
-/// Returns whether `err` comes from a program holding the file; never off
-/// Windows, where an open file does not stop a rename.
+/// Returns whether `err` comes from a program holding the file. It never
+/// does off Windows since an open file there does not stop a rename.
 #[cfg(not(windows))]
 fn held_elsewhere(_err: &FsError) -> bool {
     false
 }
 
-/// Returns `.kurogane-write-<pid>-<n>`, a name for a file that becomes
+/// Returns the name `.kurogane-write-<pid>-<n>` for a file that becomes
 /// another. It is unique in this process and valid on every platform.
 fn temp_name() -> Name {
     static NEXT: AtomicU64 = AtomicU64::new(0);
@@ -351,14 +354,14 @@ fn temp_name() -> Name {
 }
 
 impl<'a> AuthorizedFs<'a> {
-    /// Every capability the origin holds, across its grants.
+    /// Returns every capability the origin holds across its grants.
     pub fn access(&self) -> FsAccess {
         self.grants
             .iter()
             .fold(FsAccess::NONE, |all, (_, access)| all | *access)
     }
 
-    /// `fs.read_file`: READ. Regular files only, up to the transfer limit.
+    /// Reads a regular file up to the transfer limit (`fs.read_file`, READ).
     pub fn read_file(&self, path: &Path) -> Result<Vec<u8>, FsError> {
         let target = self.resolve(FsAccess::READ, path)?;
         let file = target.root.safe().open_file(&target.rel)?;
@@ -368,8 +371,8 @@ impl<'a> AuthorizedFs<'a> {
         if file.metadata()?.len() > limit {
             return Err(FsError::TooLarge { limit });
         }
-        // The file can grow after the check: read one byte past the limit
-        // to notice, never more
+        // The file can grow after the check; read one byte past the limit to
+        // notice and never more
         let mut contents = Vec::new();
         (&file)
             .take(limit.saturating_add(1))
@@ -380,9 +383,10 @@ impl<'a> AuthorizedFs<'a> {
         Ok(contents)
     }
 
-    /// `fs.write_file`: WRITE to replace an existing file, CREATE to make a
-    /// new one. The object decides which applies. Contents over the transfer
-    /// limit are refused before anything is opened.
+    /// Writes `contents` to `path` (`fs.write_file`). Replacing an existing
+    /// file needs WRITE and making a new one needs CREATE; the object decides
+    /// which applies. Contents over the transfer limit are refused before
+    /// anything is opened.
     ///
     /// An existing file is replaced whole. The contents go to a new file
     /// beside it which then takes its name and its permissions. A write that
@@ -408,7 +412,7 @@ impl<'a> AuthorizedFs<'a> {
             }
             Err(denied @ (FsError::CapabilityDenied | FsError::PathDenied(_))) => {
                 match self.create_new(path) {
-                    // The file exists and replacing it needs WRITE, which was denied
+                    // The file exists and replacing it needs the denied WRITE
                     Err(FsError::Io(e)) if e.kind() == io::ErrorKind::AlreadyExists => {
                         return Err(denied);
                     }
@@ -421,7 +425,8 @@ impl<'a> AuthorizedFs<'a> {
         existing.replace(contents)
     }
 
-    /// `fs.create_dir`: CREATE. One level; the parent must exist.
+    /// Creates one directory level (`fs.create_dir`, CREATE). The parent must
+    /// exist.
     pub fn create_dir(&self, path: &Path) -> Result<(), FsError> {
         let target = self.resolve(FsAccess::CREATE, path)?;
         let (parent, leaf) = target.split()?;
@@ -430,18 +435,20 @@ impl<'a> AuthorizedFs<'a> {
         dir.create_dir(leaf)
     }
 
-    /// `fs.remove_file`: DELETE.
+    /// Removes a file (`fs.remove_file`, DELETE).
     pub fn remove_file(&self, path: &Path) -> Result<(), FsError> {
         self.remove(path, EntryKind::File)
     }
 
-    /// `fs.remove_dir`: DELETE. The directory must be empty.
+    /// Removes a directory (`fs.remove_dir`, DELETE). The directory must be
+    /// empty.
     pub fn remove_dir(&self, path: &Path) -> Result<(), FsError> {
         self.remove(path, EntryKind::Dir)
     }
 
-    /// `fs.rename_file`: RENAME on source and destination, each authorized
-    /// independently. An existing destination is replaced.
+    /// Renames `from` to `to` (`fs.rename_file`). Source and destination each
+    /// need RENAME and are authorized independently. An existing destination
+    /// is replaced.
     ///
     /// Every rule is a function of where content lives. A move is also judged
     /// as a whole. It may not carry content out from under a deny rule
@@ -469,15 +476,16 @@ impl<'a> AuthorizedFs<'a> {
         match destination_dir.entry(destination_leaf) {
             Ok(existing) => self.verify_location(destination.root, &existing.location()?)?,
             Err(FsError::Io(e)) if e.kind() == io::ErrorKind::NotFound => {}
-            // A link at the destination is replaced as an entry, never followed
+            // A link at the destination is replaced as an entry and never followed
             Err(FsError::PathDenied(Denial::ObjectLocation)) => {}
             Err(e) => return Err(e),
         }
         entry.rename(&destination_dir, destination_leaf)
     }
 
-    /// `fs.copy_file`: READ on the source, CREATE on the destination. Never
-    /// overwrites. Returns the number of bytes copied.
+    /// Copies `from` to `to` and returns the number of bytes copied
+    /// (`fs.copy_file`). The source needs READ and the destination CREATE. A
+    /// copy never overwrites.
     pub fn copy_file(&self, from: &Path, to: &Path) -> Result<u64, FsError> {
         // Both capabilities are checked before either path is opened
         let source = self.resolve(FsAccess::READ, from)?;
@@ -493,8 +501,8 @@ impl<'a> AuthorizedFs<'a> {
         Ok(io::copy(&mut input, &mut output)?)
     }
 
-    /// `fs.read_dir`: LIST. Denied entries, links and reparse points are
-    /// omitted, never flagged.
+    /// Returns the entries of the directory at `path` (`fs.read_dir`, LIST).
+    /// Denied entries, links and reparse points are omitted and never flagged.
     pub fn list_dir(&self, path: &Path) -> Result<Vec<DirEntry>, FsError> {
         let target = self.resolve(FsAccess::LIST, path)?;
         let dir = target.root.safe().open_dir(&target.rel)?;
@@ -504,8 +512,8 @@ impl<'a> AuthorizedFs<'a> {
         Ok(visible)
     }
 
-    /// `fs.exists`: METADATA. `false` only for genuine absence; a denied path
-    /// is an error, never `false`.
+    /// Returns whether `path` exists (`fs.exists`, METADATA). `false` means
+    /// only genuine absence; a denied path is an error and never `false`.
     pub fn exists(&self, path: &Path) -> Result<bool, FsError> {
         let target = self.resolve(FsAccess::METADATA, path)?;
         match target.root.safe().probe(&target.rel) {
@@ -515,7 +523,7 @@ impl<'a> AuthorizedFs<'a> {
         }
     }
 
-    /// `fs.size`: METADATA.
+    /// Returns the size of `path` in bytes (`fs.size`, METADATA).
     pub fn size(&self, path: &Path) -> Result<u64, FsError> {
         let target = self.resolve(FsAccess::METADATA, path)?;
         let file = target.root.safe().probe(&target.rel)?;
@@ -528,7 +536,8 @@ impl<'a> AuthorizedFs<'a> {
         u64::try_from(contents.len()).map_or(true, |len| len > self.max_file_size)
     }
 
-    /// The existing file `path`, verified for replacement. Nothing is written.
+    /// Opens the existing file `path` verified for replacement. Nothing is
+    /// written.
     fn open_existing(&self, path: &Path) -> Result<Existing, FsError> {
         let target = self.resolve(FsAccess::WRITE, path)?;
         let (parent, leaf) = target.split()?;
@@ -623,7 +632,7 @@ impl<'a> AuthorizedFs<'a> {
         Ok(Target { root, rel })
     }
 
-    /// The single root a relative request anchors at.
+    /// Returns the single root a relative request anchors at.
     fn sole_root(&self) -> Result<&'a Root, FsError> {
         let mut roots = self.grants.iter().flat_map(|(scope, _)| scope.roots());
         let first = roots
@@ -638,7 +647,8 @@ impl<'a> AuthorizedFs<'a> {
         }
     }
 
-    /// Deny wins across grants; any scope of the origin may veto.
+    /// Returns whether any scope of the origin denies `location`. Deny wins
+    /// across grants; any scope of the origin may veto.
     fn denied(&self, location: &Location) -> bool {
         self.grants
             .iter()
@@ -646,7 +656,7 @@ impl<'a> AuthorizedFs<'a> {
             .any(|root| root.denies(location))
     }
 
-    /// Every root of every scope the origin holds.
+    /// Returns every root of every scope the origin holds.
     fn roots(&self) -> impl Iterator<Item = &'a Root> + '_ {
         self.grants.iter().flat_map(|(scope, _)| scope.roots())
     }
@@ -666,7 +676,7 @@ impl<'a> AuthorizedFs<'a> {
                 }
             }
             for (glob, residual) in root.glob_residuals(from) {
-                // `Covered` means `from` itself is denied, refused earlier
+                // `Covered` means `from` itself is denied and was refused earlier
                 let Residual::Live(needed) = residual else {
                     continue;
                 };
@@ -703,7 +713,7 @@ impl<'a> AuthorizedFs<'a> {
         }
     }
 
-    /// The capabilities of the grants whose roots reach `location`.
+    /// Returns the capabilities of the grants whose roots reach `location`.
     fn access_at(&self, location: &Location) -> FsAccess {
         self.grants
             .iter()
@@ -711,7 +721,8 @@ impl<'a> AuthorizedFs<'a> {
             .fold(FsAccess::NONE, |all, (_, access)| all | *access)
     }
 
-    /// The capabilities of the grants that reach every descendant of `location`.
+    /// Returns the capabilities of the grants that reach every descendant of
+    /// `location`.
     fn access_beneath(&self, location: &Location) -> FsAccess {
         self.grants
             .iter()
@@ -738,14 +749,14 @@ impl<'a> AuthorizedFs<'a> {
         Ok(())
     }
 
-    /// Rule 5 for the object opened at `rel`.
+    /// Applies rule 5 to the object opened at `rel`.
     fn verify(&self, anchor: &Root, rel: &RelPath, object: &File) -> Result<(), FsError> {
         self.locate(anchor, &anchor.safe().location_of(rel, object)?)
             .map(drop)
     }
 
-    /// Rule 5 for a new entry; its parent's real location plus its name,
-    /// which is returned.
+    /// Applies rule 5 to a new entry and returns its location (its parent's
+    /// real location plus its name).
     fn verify_child(&self, anchor: &Root, dir: &Dir, leaf: &Name) -> Result<Location, FsError> {
         let parent = self.locate(anchor, &safe::location(dir.as_file())?)?;
         let child = parent.join([leaf.key()]);
@@ -781,8 +792,8 @@ mod tests {
         Origin::parse("app://notes").unwrap()
     }
 
-    /// `notes/{note.txt, ok.txt, secrets/secret.txt}`, recursive allow of
-    /// `notes`, `notes/secrets` denied.
+    /// Returns `notes/{note.txt, ok.txt, secrets/secret.txt}` with a recursive
+    /// allow of `notes` and `notes/secrets` denied.
     fn fixture(access: FsAccess) -> (tempfile::TempDir, PathBuf, Filesystem) {
         let tmp = tempdir();
         let notes = tmp.path().join("notes");
@@ -984,8 +995,8 @@ mod tests {
         assert!(matches!(auth.size(&note), Err(FsError::CapabilityDenied)));
     }
 
-    // Both paths' capabilities are checked before either is opened, so a
-    // missing CREATE is refused without touching the source
+    // Both paths' capabilities are checked before either is opened; a missing
+    // CREATE is refused without touching the source
     #[test]
     fn copy_checks_both_capabilities_before_opening_anything() {
         let (_tmp, notes, fs) = fixture(FsAccess::READ);
@@ -1022,7 +1033,7 @@ mod tests {
         assert!(!notes.join("new.txt").exists());
     }
 
-    // The new contents go to a file of their own, renamed over the old one:
+    // The new contents go to a file of their own renamed over the old one;
     // the name keeps its permissions and nothing else is left in the directory
     #[test]
     fn a_replaced_file_keeps_its_permissions_and_leaves_nothing_behind() {
@@ -1064,7 +1075,7 @@ mod tests {
         let (_tmp, notes, fs) = fixture(FsAccess::WRITE);
         let note = notes.join("note.txt");
         let auth = fs.authorize(&origin()).unwrap();
-        // No delete sharing, as a scanner may open it
+        // No delete sharing as a scanner may open it
         let hold = || {
             std::fs::OpenOptions::new()
                 .read(true)
@@ -1272,7 +1283,7 @@ mod tests {
             denial(auth.write_file(&data.join("private/p.txt"), b"x")),
             Denial::DenyRule
         );
-        // WRITE is granted, but only over `private/`
+        // WRITE is granted but only over `private/`
         assert_eq!(
             denial(auth.write_file(&data.join("a.txt"), b"x")),
             Denial::OutsideRoots
@@ -1294,8 +1305,8 @@ mod tests {
         let fs = builder.build().unwrap();
         let auth = fs.authorize(&origin()).unwrap();
 
-        // `vault/` is allowed and renameable, but it encloses the denied
-        // `vault/inner/`, whose deny rule is anchored by a fixed prefix.
+        // `vault/` is allowed and renameable but encloses the denied
+        // `vault/inner/`; a fixed prefix anchors that deny rule
         let moved = root.join("relocated");
         assert_eq!(
             denial(auth.rename_file(&root.join("vault"), &moved)),
@@ -1311,7 +1322,7 @@ mod tests {
             Denial::DenyRule
         );
 
-        // A directory that encloses no deny still renames normally.
+        // A directory that encloses no deny still renames normally
         std::fs::create_dir(root.join("plain")).unwrap();
         auth.rename_file(&root.join("plain"), &root.join("plain2"))
             .unwrap();
@@ -1431,7 +1442,7 @@ mod tests {
         let allowing = builder.build().unwrap();
         std::fs::hard_link(&outside, notes.join("linked.txt")).unwrap();
         let auth = allowing.authorize(&origin()).unwrap();
-        // Judged by the name used, whichever name was looked up last
+        // Judged by the name used whichever name was looked up last
         std::fs::read(&outside).unwrap();
         assert_eq!(auth.read_file(&linked).unwrap(), b"outside");
         std::fs::read(&outside).unwrap();
@@ -1456,7 +1467,7 @@ mod tests {
         let fs = builder.build().unwrap();
         let auth = fs.authorize(&origin()).unwrap();
         // The default macOS volumes and casefolded Linux directories fold
-        // case, normalization and ignorables; so do the keys, whatever the
+        // case, normalization and ignorables; so do the keys whatever the
         // kernel reports for the opened object
         for variant in [
             root.join("SECRETS/key.txt"),
@@ -1529,8 +1540,8 @@ mod tests {
         let alias = data.join(&short);
         let absent = data.join("QZQZQZ~7.JSO");
         let invalid = |r: Result<_, FsError>| matches!(r, Err(FsError::InvalidPath(_)));
-        // Short-name shapes are refused before the filesystem is consulted,
-        // so the answer cannot depend on whether a denied file stands behind
+        // Short-name shapes are refused before the filesystem is consulted;
+        // the answer cannot depend on whether a denied file stands behind
         for target in [&alias, &absent] {
             assert!(invalid(auth.read_file(target).map(drop)));
             assert!(invalid(auth.exists(target).map(drop)));

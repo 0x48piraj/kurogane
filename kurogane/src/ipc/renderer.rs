@@ -1,6 +1,6 @@
-//! V8 bridge for IPC
+//! V8 bridge for IPC.
 //!
-//! Connects JavaScript to the browser process via CEF messages.
+//! Connects JavaScript to the browser process through CEF messages.
 //! Defines the boundary between JavaScript and the native IPC system.
 
 #![deny(clippy::unwrap_used, clippy::expect_used)]
@@ -49,8 +49,8 @@ fn byte_index(value: &V8Value) -> Option<usize> {
     (index >= 0.0 && index.fract() == 0.0).then_some(index as usize)
 }
 
-/// Returns the offset and length that follow an ArrayBuffer argument, or
-/// `None` for the whole buffer when nothing follows it. `Err` when the
+/// Returns the offset and length that follow an ArrayBuffer argument (`None`
+/// for the whole buffer when nothing follows it). Returns `Err` when the
 /// arguments are not two whole numbers.
 fn parse_view(rest: &[Option<V8Value>]) -> Result<Option<(usize, usize)>, ()> {
     match rest {
@@ -63,8 +63,8 @@ fn parse_view(rest: &[Option<V8Value>]) -> Result<Option<(usize, usize)>, ()> {
     }
 }
 
-/// Returns how many bytes of `buffer` a message sends, those `view` names or
-/// the whole buffer's.
+/// Returns how many bytes of `buffer` a message sends (those `view` names or
+/// the whole buffer's).
 fn data_len(buffer: &V8Value, view: Option<(usize, usize)>) -> usize {
     view.map_or_else(|| buffer.array_buffer_byte_length(), |(_, len)| len)
 }
@@ -88,11 +88,11 @@ impl Unsent {
 }
 
 /// Sends a message of `frame`'s page whose payload is `header` then the
-/// bytes of `buffer` that `view` names as an offset and length, or every
-/// byte without a view. `None` when a non-empty buffer has no memory, the
-/// view lies outside the buffer or the message cannot be built.
+/// bytes of `buffer` that `view` names as an offset and length (every byte
+/// without a view). Returns `None` when a non-empty buffer has no memory,
+/// the view lies outside the buffer or the message cannot be built.
 ///
-/// The only reader of an ArrayBuffer's memory. The outbox only copies the
+/// It is the only reader of an ArrayBuffer's memory. The outbox only copies the
 /// bytes. No JavaScript runs while they are borrowed (a script could detach
 /// or resize the buffer). Any page script can pass a view. The view is
 /// checked against the buffer's length.
@@ -113,9 +113,9 @@ fn send_buffer(
             return None;
         }
         // SAFETY: V8 keeps an ArrayBuffer's `len` bytes at `data` until
-        // JavaScript detaches or resizes it, and `buffer` keeps it alive. No
-        // JavaScript runs before the slice's last use, since the outbox only
-        // copies it
+        // JavaScript detaches or resizes it; `buffer` keeps it alive. No
+        // JavaScript runs before the slice's last use; the outbox only copies
+        // it
         unsafe { std::slice::from_raw_parts(data, len) }
     };
     let bytes = match view {
@@ -131,7 +131,7 @@ fn send_buffer(
     renderer_outbox::send(frame, frame_id, envelope, parts)
 }
 
-/// Encode [cmd_len:u16 LE][cmd_bytes] into a Vec.
+/// Returns `cmd` as a `[cmd_len:u16 LE][cmd_bytes]` header.
 ///
 /// Returns None when the command exceeds [`MAX_CMD_LEN`]; see
 /// [`encode_cmd_payload`] for why this is not an `as` cast.
@@ -142,7 +142,7 @@ fn encode_cmd_header(cmd: &str) -> Option<Vec<u8>> {
     }
 
     let mut v = Vec::with_capacity(2 + cmd_bytes.len());
-    // Narrowing is safe; bounded by MAX_CMD_LEN on the line above
+    // Narrowing is safe; the check above bounds the length by MAX_CMD_LEN
     let cmd_len = cmd_bytes.len() as u16;
     v.extend_from_slice(&cmd_len.to_le_bytes());
     v.extend_from_slice(cmd_bytes);
@@ -219,17 +219,17 @@ wrap_render_process_handler! {
                 }
             }
 
-            // Read before any page script runs: the document's own view of
-            // its origin. A sandboxed document's (iframe `sandbox`, CSP
-            // `sandbox`) is "null", whatever its URL; its messages then act
-            // for the opaque origin. Unreadable counts as opaque.
+            // The document's own view of its origin is read before any page
+            // script runs. A sandboxed document's (iframe `sandbox`, CSP
+            // `sandbox`) is "null" whatever its URL; its messages then act for
+            // the opaque origin. Unreadable counts as opaque
             let opaque = !matches!(
                 global.value_bykey(Some(&CefString::from("origin"))),
                 Some(origin) if origin.is_string() != 0 && v8_to_string(&origin) != "null"
             );
             with_state(|state| state.context_created(context.clone(), FrameId::of(frame), opaque));
-            // The browser sees only URLs, which hide a sandbox: it learns of
-            // the document here, for what it reports of a frame
+            // The browser sees only URLs and those hide a sandbox. It learns of
+            // the document here for what it reports of a frame
             // (crate::context_menu's target)
             if opaque {
                 tell_browser(frame, crate::context_menu::OPAQUE_DOCUMENT);
@@ -298,7 +298,7 @@ wrap_render_process_handler! {
             frame: Option<&mut Frame>,
             node: Option<&mut Domnode>,
         ) {
-            // The browser hears what the focused field takes, for an
+            // The browser hears what the focused field takes for an
             // offscreen browser's IME
             let reporter = frame.as_deref().cloned().or_else(|| browser.main_frame());
             if let Some(reporter) = &reporter {
@@ -345,7 +345,7 @@ wrap_render_process_handler! {
             // Kurogane's own messages never reach the delegates. One a
             // delegate kept would hold its frame's later messages for good
             if source_process == ProcessId::BROWSER && is_ipc_message(message) {
-                // SAFETY: the browser sent it, as source_process says
+                // SAFETY: the browser sent it as source_process says
                 let Some(received) = (unsafe { receive_from_browser(message) }) else {
                     debug!("[IPC Renderer] failed to extract message");
                     return 1;
@@ -378,8 +378,8 @@ wrap_render_process_handler! {
 // Invoke handler (accepts string or ArrayBuffer payload)
 //
 
-/// Sets `handler` on `object` as the function `name`. Returns false when V8
-/// cannot create the function.
+/// Sets `handler` on `object` as the function `name`. Returns whether V8
+/// created the function.
 fn set_function(object: &V8Value, name: &str, mut handler: V8Handler) -> bool {
     let name = CefString::from(name);
     let Some(mut function) = v8_value_create_function(&name, &mut handler) else {
@@ -401,7 +401,7 @@ wrap_v8_handler! {
             retval: &mut Option<V8Value>,
             exception: &mut CefString,
         ) -> i32 {
-            // args must be present
+            // Arguments must be present
             let args = match arguments {
                 a if !a.is_empty() => a,
                 _ => {
@@ -409,7 +409,7 @@ wrap_v8_handler! {
                 }
             };
 
-            // first arg: command string
+            // First argument is the command string
             let cmd = match args.first() {
                 Some(Some(v)) if v.is_string() != 0 => {
                     let s = v8_to_string(v);
@@ -587,9 +587,9 @@ wrap_v8_handler! {
                 renderer_outbox::send(&frame, &frame_id, &envelope, &[]);
             }
 
-            // The page calls from the owner's context, which is entered
-            // already. Entering it again here, inside a checkpoint its own
-            // exit runs, would stop the page's microtasks
+            // The page calls from the owner's context and that context is
+            // entered already. Entering it again here inside a checkpoint its
+            // own exit runs would stop the page's microtasks
             let reject_msg = rejection(ErrorCode::Handler.wire(), "Canceled");
             promise.reject_promise(&reject_msg);
             *retval = v8_value_create_bool(1);
@@ -664,7 +664,7 @@ wrap_v8_handler! {
             };
 
             // The browser ended the page's requests and streams as it left;
-            // each is cancelled again in case its document lived on
+            // each is canceled again in case its document lived on
             let left = rejection(ErrorCode::Left.wire(), "The page left");
             for (id, subsystem, promise) in returned.requests {
                 if subsystem == SUB_RPC {
@@ -891,8 +891,8 @@ wrap_v8_handler! {
                 _ => String::new(),
             };
 
-            // The stream's callbacks are bound here, atomically with the open,
-            // so no other frame can ever attach to this stream
+            // The stream's callbacks are bound here atomically with the open;
+            // no other frame can ever attach to this stream
             let function = |i: usize| match args.get(i) {
                 Some(Some(v)) if v.is_function() != 0 => Some(v.clone()),
                 _ => None,
@@ -949,8 +949,8 @@ wrap_v8_handler! {
                 promise.reject_promise(&unsent.rejection());
             }
 
-            // The promise settles when the browser answers the open:
-            // STREAM_BROWSER_OPENED resolves it, STREAM_BROWSER_ERROR rejects it
+            // The promise settles when the browser answers the open.
+            // STREAM_BROWSER_OPENED resolves it and STREAM_BROWSER_ERROR rejects it
 
             *retval = Some(promise);
 
@@ -1193,8 +1193,8 @@ wrap_v8_handler! {
     }
 }
 
-/// Sends the browser a message without a body, named `name`, after the
-/// page's messages.
+/// Sends the browser a message named `name` without a body after the page's
+/// messages.
 fn tell_browser(frame: &Frame, name: &str) {
     if let Some(mut message) = process_message_create(&CefString::from(name)) {
         renderer_outbox::send_after(frame, &FrameId::of(frame), &mut message);

@@ -8,8 +8,8 @@
 //! 33 ms. The scheduler wakes the loop from any thread.
 //!
 //! Closing the window closes the browser first. The loop keeps pumping until
-//! should_shutdown() turns true, then destroys the window and shuts Kurogane
-//! down.
+//! should_shutdown() turns true. Only then does it destroy the window and shut
+//! Kurogane down.
 
 #[cfg(target_os = "macos")]
 mod macos;

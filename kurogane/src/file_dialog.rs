@@ -1,15 +1,15 @@
 //! File choosers a page opens.
 //!
 //! A page opens one through `<input type=file>` or the File System Access
-//! pickers (`showOpenFilePicker`, `showSaveFilePicker`,
+//! pickers (`showOpenFilePicker`, `showSaveFilePicker` and
 //! `showDirectoryPicker`).
 //!
 //! CEF asks before it shows one (OnFileDialog). The application's
 //! [`App::on_file_dialog`](crate::App::on_file_dialog) hook may answer with
-//! files of its choosing, now or later through a [`FileDialogResponder`],
-//! cancel the dialog, or leave it to Chromium's own. Kurogane's own Save As
-//! dialog for a download (crate::downloads) is never asked about, nor are
-//! the dialogs of DevTools and of Chromium's own browsers.
+//! files of its choosing (now or later through a [`FileDialogResponder`]),
+//! cancel the dialog or leave it to Chromium's own. The hook is never asked
+//! about Kurogane's own Save As dialog for a download (crate::downloads) or
+//! about the dialogs of DevTools and of Chromium's own browsers.
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
@@ -23,7 +23,7 @@ use crate::acl::Origin;
 use crate::browser_registry::BrowserId;
 use crate::runtime::{AppHandle, RuntimeServices};
 
-/// What kind of file chooser a page opens ([`FileDialogRequest::kind`]).
+/// Kind of file chooser a page opens ([`FileDialogRequest::kind`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum FileDialogKind {
@@ -31,10 +31,10 @@ pub enum FileDialogKind {
     Open,
     /// One or more existing files (`<input type=file multiple>`).
     OpenMultiple,
-    /// A folder (`<input type=file webkitdirectory>`,
+    /// A folder (`<input type=file webkitdirectory>` or
     /// `showDirectoryPicker`).
     OpenFolder,
-    /// A file to save to, which may not exist yet (`showSaveFilePicker`).
+    /// A file to save to that may not exist yet (`showSaveFilePicker`).
     Save,
 }
 
@@ -54,10 +54,10 @@ impl FileDialogKind {
     }
 }
 
-/// Gives each request the id its deferred answer finds it by.
+/// Counter giving each request the id its deferred answer finds it by.
 static NEXT_REQUEST: AtomicU64 = AtomicU64::new(1);
 
-/// A page opening a file chooser, passed to
+/// Page opening a file chooser for
 /// [`App::on_file_dialog`](crate::App::on_file_dialog).
 #[derive(Debug)]
 pub struct FileDialogRequest {
@@ -101,38 +101,38 @@ impl FileDialogRequest {
         self.kind
     }
 
-    /// The dialog's title as the page gives it; empty for the system's own.
+    /// Dialog's title as the page gives it; empty for the system's own.
     pub fn title(&self) -> &str {
         &self.title
     }
 
-    /// The file name or path the dialog would start at, if any. For a
-    /// picker it is the suggested name for saving.
+    /// File name or path the dialog would start at; none when the page
+    /// gives none. For a picker it is the suggested name for saving.
     pub fn default_path(&self) -> Option<&Path> {
         self.default_path.as_deref()
     }
 
-    /// What the page accepts as it wrote it, in MIME types (`image/*`,
+    /// What the page accepts as it wrote it in MIME types (`image/*`,
     /// `text/plain`) and extensions (`.png`). Empty when it accepts any
     /// file.
     pub fn accept(&self) -> &[String] {
         &self.accept
     }
 
-    /// The origin of the page that opens the dialog. That page is the frame
-    /// that has the focus, the one whose control the user activated.
+    /// Origin of the page that opens the dialog. That page is the frame that
+    /// has the focus (the one whose control the user activated).
     pub fn origin(&self) -> &Origin {
         &self.origin
     }
 
-    /// The browser of the page.
+    /// Browser of the page.
     pub fn browser(&self) -> Option<BrowserId> {
         self.browser
     }
 
-    /// A responder that answers this request later from any thread once the
+    /// Responder that answers this request later from any thread once the
     /// hook returns [`FileDialogDecision::Later`] (after the application's
-    /// own picker closed, for example). With any other answer from the hook
+    /// own picker closed for example). With any other answer from the hook
     /// the responder does nothing.
     pub fn responder(&self) -> FileDialogResponder {
         FileDialogResponder {
@@ -145,32 +145,32 @@ impl FileDialogRequest {
     }
 }
 
-/// The answer of [`App::on_file_dialog`](crate::App::on_file_dialog).
+/// Answer of [`App::on_file_dialog`](crate::App::on_file_dialog).
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 #[non_exhaustive]
 pub enum FileDialogDecision {
-    /// Chromium's own dialog, the system's file chooser.
+    /// Chromium's own dialog (the system's file chooser).
     #[default]
     Default,
 
-    /// No dialog. The page is told the user cancelled.
+    /// No dialog. The page is told the user canceled.
     Cancel,
 
-    /// These files, as if the user chose them. The page reads them. An
+    /// These files as if the user chose them. The page reads them. An
     /// [`Open`](FileDialogKind::Open) or [`Save`](FileDialogKind::Save)
-    /// dialog takes the first, an
-    /// [`OpenFolder`](FileDialogKind::OpenFolder) one a folder. No file is
-    /// [`Cancel`](Self::Cancel).
+    /// dialog takes the first; an
+    /// [`OpenFolder`](FileDialogKind::OpenFolder) one takes a folder. No
+    /// file is [`Cancel`](Self::Cancel).
     Files(Vec<PathBuf>),
 
     /// The [`FileDialogResponder`] the hook took with
     /// [`FileDialogRequest::responder`] answers later; the page waits until
-    /// then. Without a responder kept, the dialog is cancelled at once.
+    /// then. The dialog is canceled at once when no responder is kept.
     Later,
 }
 
-/// Answers a [`FileDialogRequest`] the hook left for later
-/// ([`FileDialogDecision::Later`]), from any thread.
+/// Handle that answers a [`FileDialogRequest`] the hook left for later
+/// ([`FileDialogDecision::Later`]) from any thread.
 ///
 /// A request is answered once and the first answer counts. Dropping every
 /// responder of a request without answering cancels it. An answer that comes
@@ -196,12 +196,12 @@ pub struct FileDialogResponder {
 }
 
 impl FileDialogResponder {
-    /// Gives the page `files`, as [`FileDialogDecision::Files`] does.
+    /// Gives the page `files` as [`FileDialogDecision::Files`] does.
     pub fn select(self, files: Vec<PathBuf>) {
         self.ticket.answer(files);
     }
 
-    /// Tells the page the user cancelled.
+    /// Tells the page the user canceled.
     pub fn cancel(self) {
         self.ticket.answer(Vec::new());
     }
@@ -220,13 +220,15 @@ struct Ticket {
 }
 
 impl Ticket {
-    /// Takes the request's one answer. Returns true the first time only.
+    /// Claims the request's one answer. Returns whether this is the first
+    /// claim.
     fn claim(&self) -> bool {
         !self.answered.swap(true, Ordering::AcqRel)
     }
 
-    /// Brings the answer to the request's callback, on the UI thread, where
-    /// the request waits since the hook returned (`hold`). No file cancels.
+    /// Brings `files` to the request's callback on the UI thread. The
+    /// request waits there from the moment the hook returned (`hold`). No
+    /// file cancels.
     fn answer(&self, files: Vec<PathBuf>) {
         if !self.claim() {
             return;
@@ -240,7 +242,7 @@ impl Ticket {
             return;
         }
         let mut task = AnswerTask::new(app, browser, self.id, files);
-        if post_task(ThreadId::UI, &mut task) == 0 {
+        if !crate::pump::post_ui(&mut task) {
             debug!(
                 "[file dialog] CEF refused the answer to request {}",
                 self.id
@@ -275,16 +277,16 @@ wrap_task! {
 /// What Kurogane does with a dialog.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Answer {
-    /// Chromium's own dialog
+    /// Chromium's own dialog.
     Default,
-    /// These files; none cancels
+    /// These files; none cancels.
     Files(Vec<PathBuf>),
-    /// The dialog waits for its responder (`hold`)
+    /// The dialog waits for its responder (`hold`).
     Later,
 }
 
-/// Asks the application's hook about `request` and settles what Kurogane
-/// does. Runs on CEF's UI thread with no lock held. A hook that panics
+/// Returns what Kurogane does with `request` as the application's hook
+/// decides. Runs on CEF's UI thread with no lock held. A hook that panics
 /// cancels the dialog. The page gets no file an error might have chosen.
 pub(crate) fn decide(app: &AppHandle, request: &FileDialogRequest) -> Answer {
     let hooks = app.hooks();
@@ -305,7 +307,7 @@ pub(crate) fn decide(app: &AppHandle, request: &FileDialogRequest) -> Answer {
             Answer::Files(Vec::new())
         }
     };
-    // Answered now: a responder's answer finds nothing to answer
+    // Answered now; a responder's answer finds nothing to answer
     if answer != Answer::Later {
         request.ticket.claim();
     }
@@ -317,7 +319,7 @@ fn resolve(request: &FileDialogRequest, decision: FileDialogDecision) -> Answer 
         FileDialogDecision::Default => Answer::Default,
         FileDialogDecision::Cancel => Answer::Files(Vec::new()),
         FileDialogDecision::Files(files) => Answer::Files(files),
-        // A responder is out, or answered already and on its way
+        // A responder is out or answered already and on its way
         FileDialogDecision::Later
             if Arc::strong_count(&request.ticket) > 1 || !request.ticket.claim() =>
         {
@@ -347,8 +349,8 @@ pub(crate) fn complete(callback: &FileDialogCallback, files: &[PathBuf]) {
     callback.cont(Some(&mut paths));
 }
 
-/// The dialogs of one browser waiting for their responders; they go with
-/// the browser, whose close cancels them.
+/// Dialogs of one browser waiting for their responders. They go with the
+/// browser; its close cancels them.
 #[derive(Default)]
 pub(crate) struct PendingFileDialogs {
     waiting: Vec<(u64, FileDialogCallback)>,
@@ -367,7 +369,7 @@ impl PendingFileDialogs {
         Some(self.waiting.swap_remove(index).1)
     }
 
-    /// Every dialog still waiting, for the browser's close to cancel.
+    /// Takes every dialog still waiting for the browser's close to cancel.
     pub(crate) fn take_all(&mut self) -> Vec<FileDialogCallback> {
         self.waiting
             .drain(..)
@@ -376,7 +378,7 @@ impl PendingFileDialogs {
     }
 }
 
-/// Keeps `callback` in `browser`'s state until request `request`'s
+/// Keeps `callback` in the state of `request`'s browser until `request`'s
 /// responder answers. Gives it back when there is no such browser.
 pub(crate) fn hold(
     app: &AppHandle,
@@ -396,9 +398,10 @@ pub(crate) fn hold(
     }
 }
 
-/// Answers request `id` of `browser`, if it still waits. UI thread.
+/// Answers request `id` of `browser` when it still waits. Runs on the UI
+/// thread.
 fn answer_held(app: &AppHandle, browser: BrowserId, id: u64, files: &[PathBuf]) {
-    // The guard ends with the statement, before CEF is called
+    // The guard ends with the statement before CEF is called
     let callback = app
         .registry()
         .browsers
@@ -473,7 +476,7 @@ mod tests {
         let kept = request(&app);
         let responder = kept.responder();
         assert_eq!(resolve(&kept, FileDialogDecision::Later), Answer::Later);
-        // A detached runtime has no CEF: the answer goes nowhere
+        // A detached runtime has no CEF; the answer goes nowhere
         responder.cancel();
     }
 

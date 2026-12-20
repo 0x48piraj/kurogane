@@ -1,26 +1,24 @@
-//! app:// scheme support for local assets.
+//! Serves local assets over the app:// scheme.
 //!
-//! This is a constrained asset-serving boundary layer designed specifically for exposing
-//! bundled application resources to the browser runtime.
-//!
-//! Converts app:// URLs into file reads while enforcing a sandbox rooted at
-//! the configured asset directory.
+//! The scheme exposes bundled application resources to the browser runtime
+//! and nothing else. It turns app:// URLs into file reads inside a sandbox
+//! rooted at the configured asset directory.
 //!
 //! What it guarantees:
-//! - No path traversal or root escape
-//! - No symlink-based escapes
-//! - No absolute, drive-relative or rooted path injection
-//! - No filesystem details leaked to clients; every request that does not
-//!   name a file inside the root answers the same 404, whether the target is
-//!   missing, outside the root or malformed
+//! - No path traversal or root escape.
+//! - No symlink-based escapes.
+//! - No absolute, drive-relative or rooted path injection.
+//! - No filesystem details leaked to clients. Every request that does not
+//!   name a file inside the root answers the same 404 whether the target is
+//!   missing, outside the root or malformed.
 //!
 //! Design notes:
-//! - The asset root is the only allowed filesystem boundary
+//! - The asset root is the only allowed filesystem boundary.
 //! - Each decoded path segment must be one name by the filesystem
 //!   capability's rules (no `.`/`..`, separator, NUL, `:`, device name or
-//!   8.3 short-name shape); nothing outside the root is ever consulted
-//! - Links inside the root that stay inside it keep working
-//! - Focused on safe, predictable asset access within the runtime
+//!   8.3 short-name shape); nothing outside the root is ever consulted.
+//! - Links inside the root that stay inside it keep working.
+//! - Asset access within the runtime stays safe and predictable.
 
 use tanso::*;
 use tanso::sys::cef_scheme_options_t::{
@@ -38,26 +36,26 @@ use crate::fs::CanonicalRoot;
 
 use tracing::{debug, warn};
 
-/// Errors returned when resolving an app:// request.
-/// Each variant maps to an HTTP status code.
+/// Why an app:// request does not resolve. Each variant maps to an HTTP
+/// status code.
 #[derive(Debug)]
 pub enum ResolveError {
-    /// The URL could not be parsed, or its scheme is not app
+    /// The URL could not be parsed or its scheme is not app.
     InvalidUrl,
     /// The resolved path escapes the asset root (a link inside it pointing
-    /// out). Answers 404 like a missing file; the client cannot tell them
+    /// out). It answers 404 like a missing file; the client cannot tell them
     /// apart.
     Forbidden(PathBuf),
     /// The path names no file inside the root (missing or not a valid
-    /// sequence of names)
+    /// sequence of names).
     NotFound(PathBuf),
-    /// An I/O error occurred after validation
+    /// An I/O error occurred after validation.
     Io(std::io::Error),
 }
 
 impl ResolveError {
-    /// The status sent to the client. An escape and a miss are both 404. A
-    /// distinct answer would tell a page what exists outside the root.
+    /// Returns the status sent to the client. An escape and a miss are both
+    /// 404. A distinct answer would tell a page what exists outside the root.
     pub fn http_status(&self) -> i32 {
         match self {
             Self::InvalidUrl => 400,
@@ -86,7 +84,7 @@ impl std::fmt::Display for ResolveError {
     }
 }
 
-/// A successfully resolved file asset.
+/// Successfully resolved file asset.
 #[derive(Debug)]
 pub struct ResolvedAsset {
     pub path: PathBuf,
@@ -94,7 +92,7 @@ pub struct ResolvedAsset {
     pub mime: String,
 }
 
-/// Generates a [`ResourceHandler`] for requests on a custom scheme.
+/// Factory of a [`ResourceHandler`] for each request on a custom scheme.
 ///
 /// Implement this trait and pass the instance to
 /// [`App::register_scheme`](crate::App::register_scheme) to expose a custom
@@ -102,18 +100,18 @@ pub struct ResolvedAsset {
 /// [`SchemeHandlerFactory::create`](tanso::SchemeHandlerFactory) minus the
 /// scheme name which is fixed per registration.
 ///
-/// CEF calls `create` on the browser-process IO thread, which also carries
-/// every IPC message and must not block. Decide there what to answer. Slow
-/// work, such as reading a file, belongs in the returned handler's `open` and
-/// `read`, which CEF calls on a worker thread that may block.
+/// CEF calls `create` on the browser-process IO thread. That thread also
+/// carries every IPC message and must not block. Decide there what to answer.
+/// Slow work (reading a file for example) belongs in the returned handler's
+/// `open` and `read`; CEF calls them on a worker thread that may block.
 ///
-/// A panic in `create` fails the request, as returning `None` does (with
+/// A panic in `create` fails the request as returning `None` does (with
 /// Rust's default `panic = "unwind"`). A [`ResourceHandler`] you implement
 /// yourself is called by CEF directly. A panic inside it aborts the process.
 ///
 /// [`resource_handler_from_bytes`] covers the common static-bytes case.
 pub trait SchemeHandler: Send + Sync {
-    /// Create a resource handler for `request`, or `None` to fail the request.
+    /// Returns a resource handler for `request` or `None` to fail the request.
     /// `browser` and `frame` are none for a request a service worker or a
     /// `URLRequest` made.
     fn create(
@@ -124,15 +122,15 @@ pub trait SchemeHandler: Send + Sync {
     ) -> Option<ResourceHandler>;
 }
 
-/// A user-registered scheme and its handler.
+/// User-registered scheme and its handler.
 ///
 /// Created via [`App::register_scheme`](crate::App::register_scheme).
 #[derive(Clone)]
 pub struct CustomScheme {
-    /// Scheme name, such as `data`. The `app` scheme is reserved for the
+    /// Scheme name (`data` for example). The `app` scheme is reserved for the
     /// built-in asset scheme and cannot be registered.
     pub name: String,
-    /// Handler invoked for every request on this scheme, regardless of host.
+    /// Handler invoked for every request on this scheme whatever its host.
     pub handler: Arc<dyn SchemeHandler>,
 }
 
@@ -201,7 +199,7 @@ wrap_scheme_handler_factory! {
 // CustomSchemeHandlerFactory
 //
 // CEF factory implementation that forwards requests to a user-supplied
-// SchemeHandler.
+// SchemeHandler
 
 wrap_scheme_handler_factory! {
     pub struct CustomSchemeHandlerFactory {
@@ -281,8 +279,8 @@ wrap_resource_handler! {
     pub(crate) struct AppResourceHandler {
         // The app:// asset open reads; none when the body is given up front
         asset: Option<(CanonicalRoot, String)>,
-        // Shared, not copied: the macro's Clone makes another handle on the
-        // same CEF object, which must serve the same body from the same place
+        // Shared and not copied. The macro's Clone makes another handle on
+        // the same CEF object; it must serve the same body from the same place
         body: Arc<OnceLock<Body>>,
         offset: Arc<AtomicUsize>,
     }
@@ -323,10 +321,10 @@ wrap_resource_handler! {
             }
             // SAFETY: CEF guarantees `data_out` is a writable buffer of at
             // least `bytes_to_read` bytes that does not alias the body. It is
-            // non-null and `bytes_to_read > 0` (checked above), and the chunk
-            // holds at most `bytes_to_read` bytes, so the copy stays in bounds.
-            // The raw copy never forms a reference to the possibly
-            // uninitialized buffer.
+            // non-null and `bytes_to_read > 0` (checked above); the chunk
+            // holds at most `bytes_to_read` bytes and the copy stays in
+            // bounds. The raw copy never forms a reference to the possibly
+            // uninitialized buffer
             unsafe {
                 std::ptr::copy_nonoverlapping(chunk.as_ptr(), data_out, chunk.len());
             }
@@ -340,8 +338,8 @@ wrap_resource_handler! {
             response_length: &mut i64,
             _redirect_url: &mut CefString,
         ) {
-            // open has filled the body by the time CEF asks for the headers;
-            // without one, fail the request the way CEF documents
+            // The body is filled by `open` before CEF asks for the headers; a
+            // request without one fails the way CEF documents
             let Some(body) = self.body.get() else {
                 response.set_error(Errorcode::FAILED);
                 return;
@@ -366,9 +364,9 @@ wrap_resource_handler! {
 }
 
 impl AppResourceHandler {
-    /// Reads the app:// asset if the handler has one, when CEF opens the
-    /// request rather than when the handler is made, and serves the body from
-    /// its start.
+    /// Reads the handler's app:// asset (if it has one) when CEF opens the
+    /// request rather than when the handler is made. Serves the body from its
+    /// start.
     fn open_body(&self) {
         if let Some((root, url)) = &self.asset {
             self.body.get_or_init(|| Body::asset(root, url));
@@ -380,10 +378,10 @@ impl AppResourceHandler {
         self.offset.store(0, Ordering::Release);
     }
 
-    /// Returns the body's next bytes, at most `max`, and moves past them.
+    /// Returns the body's next bytes (at most `max`) and moves past them.
     /// Empty at the body's end and when there is no body.
     fn next_chunk(&self, max: usize) -> &[u8] {
-        // open has filled the body by the time CEF reads
+        // The body is filled by `open` before CEF reads
         let Some(body) = self.body.get() else {
             debug!("[app://] read: refused (no body)");
             return &[];
@@ -412,9 +410,8 @@ impl AppResourceHandler {
 // Helpers
 //
 
-/// Extracts a relative path from an app:// URL.
-/// Defaults to "index.html" for empty paths.
-/// Query strings and fragments are intentionally ignored.
+/// Returns the relative path of app:// URL `raw_url`. An empty path is
+/// "index.html". Query strings and fragments are ignored on purpose.
 pub fn extract_rel_path(raw_url: &str) -> Result<String, ResolveError> {
     let parsed = Url::parse(raw_url).map_err(|_| ResolveError::InvalidUrl)?;
 
@@ -431,7 +428,7 @@ pub fn extract_rel_path(raw_url: &str) -> Result<String, ResolveError> {
     // Percent-decode
     let decoded = percent_decode_str(parsed.path())
         .decode_utf8()
-        .map_err(|_| ResolveError::InvalidUrl)?; // reject invalid UTF-8
+        .map_err(|_| ResolveError::InvalidUrl)?; // Reject invalid UTF-8
 
     let rel = decoded.trim_start_matches('/');
     let rel = if rel.is_empty() { "index.html" } else { rel };
@@ -439,11 +436,11 @@ pub fn extract_rel_path(raw_url: &str) -> Result<String, ResolveError> {
     Ok(rel.to_owned())
 }
 
-/// Resolves a request path relative to root and returns a canonical path
-/// inside the allowed filesystem boundary.
+/// Resolves `request` relative to `root` and returns a canonical path inside
+/// the allowed filesystem boundary.
 ///
 /// Each `/`-separated segment must be one valid name. A request then neither
-/// climbs (`..`) nor replaces the root (`C:x`, `\x`, `\\server`) when joined.
+/// climbs (`..`) nor replaces the root (`C:x`, `\x` or `\\server`) when joined.
 /// Nothing outside the root is consulted to answer it. A link inside the root
 /// is followed only while it stays inside. Every failure is 404.
 pub fn safe_join(root: &CanonicalRoot, request: &str) -> Result<PathBuf, ResolveError> {
@@ -467,7 +464,7 @@ pub fn safe_join(root: &CanonicalRoot, request: &str) -> Result<PathBuf, Resolve
     Ok(canonical)
 }
 
-/// Loads a file under root and returns its bytes and MIME type.
+/// Loads file `rel_path` under `root` and returns its bytes and MIME type.
 pub fn resolve_asset(root: &CanonicalRoot, rel_path: &str) -> Result<ResolvedAsset, ResolveError> {
     let path = safe_join(root, rel_path)?;
 
@@ -483,14 +480,14 @@ pub fn resolve_asset(root: &CanonicalRoot, rel_path: &str) -> Result<ResolvedAss
     Ok(ResolvedAsset { path, bytes, mime })
 }
 
-/// Validates the asset root by resolving its 'index.html' entrypoint.
+/// Validates asset root `root` by resolving its 'index.html' entrypoint.
 pub(crate) fn validate_asset_root(root: &CanonicalRoot) -> Result<(), ResolveError> {
     resolve_asset(root, "index.html")?;
     Ok(())
 }
 
-/// Returns the MIME type for a given path based on its file extension.
-/// Unknown extensions fall back to 'application/octet-stream'.
+/// Returns the MIME type of `path` by its file extension. Unknown extensions
+/// fall back to 'application/octet-stream'.
 fn mime_from_path(path: &Path) -> String {
     match path.extension().and_then(|e| e.to_str()) {
         // App-specific overrides
@@ -502,8 +499,8 @@ fn mime_from_path(path: &Path) -> String {
     }
 }
 
-/// Builds a [`ResourceHandler`] serving `data` once with the given MIME type
-/// and status code.
+/// Builds a [`ResourceHandler`] serving `data` once with MIME type `mime` and
+/// status code `status`.
 ///
 /// For custom scheme handlers that answer with static bytes. The bytes exist
 /// before [`SchemeHandler::create`] returns on the IO thread. Producing them
@@ -684,7 +681,7 @@ mod tests {
         fs::write(root_path.join("index.html"), b"ok").unwrap();
         let root = CanonicalRoot::new(&root_path).unwrap();
 
-        // What the page receives: status, MIME type and bytes
+        // What the page receives (status, MIME type and bytes)
         let answer = |url: &str| {
             let body = Body::asset(&root, url);
             (body.status, body.mime, body.bytes)
@@ -710,11 +707,11 @@ mod tests {
 
     #[test]
     fn open_reads_an_asset_written_after_the_handler_was_made() {
-        // The handler reads the file when CEF opens it, on a worker, not
-        // when it is made: a file written in between is what it serves
+        // The handler reads the file when CEF opens it on a worker and not
+        // when it is made; a file written in between is what it serves
         let dir = tmp();
         let root = CanonicalRoot::new(dir.path()).unwrap();
-        // The handler's own logic, without the CEF object `new` wraps it in
+        // The handler's own logic without the CEF object `new` wraps it in
         let handler = AppResourceHandler {
             asset: Some((root, "app://app/late.txt".to_owned())),
             body: Arc::new(OnceLock::new()),
@@ -920,19 +917,19 @@ mod tests {
     fn a_panicking_scheme_handler_fails_its_request() {
         use tanso::rc::ConvertReturnValue;
 
-        // The factory's own method, without the CEF object `new` wraps it
-        // in: a panic escaping the application's handler would fail the test
+        // The factory's own method without the CEF object `new` wraps it
+        // in; a panic escaping the application's handler would fail the test
         let factory = CustomSchemeHandlerFactory {
             handler: Arc::new(Panics),
             cef_object: std::ptr::null_mut(),
         };
         // A request stands in with no reference counting of its own; the
         // factory hands it on unread
-        // SAFETY: a C struct of a size and function pointers, all valid zeroed
+        // SAFETY: the C struct holds a size and function pointers; all are valid zeroed
         let mut raw: tanso::sys::_cef_request_t = unsafe { std::mem::zeroed() };
         raw.base.size = std::mem::size_of::<tanso::sys::_cef_request_t>();
         let mut request: Request = std::ptr::from_mut(&mut raw).wrap_result();
-        // Empty, so built without libcef
+        // An empty string needs no libcef
         let scheme = CefString::default();
         let created = ImplSchemeHandlerFactory::create(&factory, None, None, &scheme, &mut request);
         assert!(created.is_none());

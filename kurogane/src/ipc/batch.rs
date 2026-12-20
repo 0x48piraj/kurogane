@@ -1,8 +1,8 @@
 //! Batches of IPC messages.
 //!
-//! Messages of any subsystem for one frame travel as one CEF message, either
-//! way. Each item is a `u32` little-endian length, then the envelope and the
-//! payload it counts. The batch's own envelope ([`SUB_BATCH`]) counts the
+//! Messages of any subsystem for one frame travel as one CEF message in
+//! either direction. Each item is a `u32` little-endian length followed by
+//! the envelope and the payload it counts. The batch's own envelope ([`SUB_BATCH`]) counts the
 //! page's messages it closes.
 
 use tanso::*;
@@ -10,8 +10,8 @@ use tanso::*;
 use crate::ipc::envelope::*;
 use crate::ipc::transport::message::{build_message, SHM_THRESHOLD};
 
-/// Smallest message that travels alone, since copying it into a batch costs
-/// more than its own message.
+/// Smallest message that travels alone. Copying it into a batch costs more
+/// than its own message.
 pub(crate) const ALONE_MIN: usize = if SHM_THRESHOLD < 64 * 1024 {
     SHM_THRESHOLD
 } else {
@@ -20,12 +20,12 @@ pub(crate) const ALONE_MIN: usize = if SHM_THRESHOLD < 64 * 1024 {
 
 /// Size from which a batch leaves before it takes more.
 ///
-/// Batches this long travel in shared memory, which spares a burst the copies
+/// Batches this long travel in shared memory. That spares a burst the copies
 /// CEF makes of an inline message. The renderer delivers each in slices.
 pub(crate) const BATCH_MAX: usize = 1024 * 1024;
 
 /// Returns whether a message whose payload is `parts` joins a batch rather
-/// than travelling alone.
+/// than traveling alone.
 pub(crate) fn fits(parts: &[&[u8]]) -> bool {
     ENVELOPE_SIZE + parts.iter().map(|part| part.len()).sum::<usize>() < ALONE_MIN
 }
@@ -38,8 +38,9 @@ pub(crate) struct Batch {
 }
 
 impl Batch {
-    /// Appends a message whose payload is `parts` in order. Returns false,
-    /// leaving the batch as it was, for a message that does not [`fits`].
+    /// Appends a message whose payload is `parts` in order. Returns whether it
+    /// was appended; a message that does not [`fits`] leaves the batch as it
+    /// was.
     pub(crate) fn push(&mut self, envelope: &Envelope, parts: &[&[u8]]) -> bool {
         if !fits(parts) {
             return false;
@@ -62,7 +63,7 @@ impl Batch {
         self.count == 0
     }
 
-    /// Returns how many messages the batch holds.
+    /// Number of messages the batch holds.
     pub(crate) fn len(&self) -> u32 {
         self.count
     }
@@ -73,15 +74,15 @@ impl Batch {
         self.bytes.len() >= BATCH_MAX
     }
 
-    /// Returns the messages in order.
+    /// Messages in order.
     pub(crate) fn iter(&self) -> impl Iterator<Item = (Envelope, &[u8])> {
         items(&self.bytes)
     }
 
-    /// Builds the message that carries the batch with `flags` on it, closing
-    /// `closes` of the page's messages. One message that closes nothing
-    /// travels as itself. `None` for an empty batch that closes nothing, or
-    /// when CEF builds no message.
+    /// Builds the message that carries the batch with `flags` on it and
+    /// closes `closes` of the page's messages. One message that closes
+    /// nothing travels as itself. Returns `None` for an empty batch that
+    /// closes nothing or when CEF builds no message.
     pub(crate) fn build(&self, flags: u8, closes: u32) -> Option<ProcessMessage> {
         if self.count == 1 && closes == 0 {
             let (mut envelope, payload) = self.iter().next()?;
@@ -102,20 +103,20 @@ impl Batch {
         build_message(&envelope, &self.bytes)
     }
 
-    /// Empties the batch, keeping its memory for the next messages.
+    /// Empties the batch and keeps its memory for the next messages.
     pub(crate) fn clear(&mut self) {
         self.bytes.clear();
         self.count = 0;
     }
 }
 
-/// Returns the messages of a batch's payload in order, up to the first
+/// Returns the messages of a batch's payload in order up to the first
 /// malformed one.
 pub(crate) fn items(payload: &[u8]) -> Items<'_> {
     Items::at(payload, 0)
 }
 
-/// Messages of a batch's payload from a byte offset in order, up to the first
+/// Messages of a batch's payload from a byte offset in order up to the first
 /// malformed one.
 #[derive(Clone)]
 pub(crate) struct Items<'p> {
@@ -124,12 +125,12 @@ pub(crate) struct Items<'p> {
 }
 
 impl<'p> Items<'p> {
-    /// Messages of `payload` from byte `pos`, where one starts.
+    /// Messages of `payload` from byte `pos`. A message starts at `pos`.
     pub(crate) fn at(payload: &'p [u8], pos: usize) -> Self {
         Self { payload, pos }
     }
 
-    /// Returns the offset of the next message.
+    /// Offset of the next message.
     pub(crate) fn pos(&self) -> usize {
         self.pos
     }

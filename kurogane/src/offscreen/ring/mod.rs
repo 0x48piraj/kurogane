@@ -5,6 +5,9 @@
 //! ends. A leased slot is never written. A host imports each slot once by its
 //! name.
 
+mod error;
+#[cfg(any(windows, target_os = "linux"))]
+mod fence;
 #[cfg_attr(windows, path = "d3d.rs")]
 #[cfg_attr(target_os = "macos", path = "metal.rs")]
 #[cfg_attr(target_os = "linux", path = "vulkan.rs")]
@@ -12,12 +15,15 @@ mod os;
 mod writer;
 
 use std::fmt;
-use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use tracing::warn;
 
 use super::frame::{PixelRect, TextureFormat};
 use crate::chromium_flags::ChromiumFlags;
+
+pub(super) use error::chain;
+pub use error::{GpuFramesError, GpuFramesErrorKind};
 
 /// Writes a browser's frames into its ring on this OS's private device.
 pub(super) type Writer = writer::Writer<os::Device>;
@@ -32,26 +38,26 @@ type Native = os::Native;
 pub(super) type NativeRing = Ring<Native>;
 
 /// Returns the writer of `ring` on `adapter`.
-pub(super) fn writer(ring: Arc<NativeRing>, adapter: GpuAdapter) -> Result<Writer, String> {
+pub(super) fn writer(ring: Arc<NativeRing>, adapter: GpuAdapter) -> Result<Writer, GpuFramesError> {
     Ok(writer::Writer::new(os::Device::shared(adapter)?, ring))
 }
 
 /// Slots of one size a ring holds.
 const SLOTS: usize = 3;
 
-/// GPU Chromium and the frame ring run on, for
+/// GPU Chromium and the frame ring run on for
 /// [`App::gpu_frames`](crate::App::gpu_frames).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum GpuChoice {
-    /// The system's high-performance GPU.
+    /// System's high-performance GPU.
     #[default]
     HighPerformance,
-    /// The adapter a host's own device runs on.
+    /// Adapter a host's own device runs on.
     Adapter(GpuAdapter),
 }
 
-/// GPU adapter, by the name its OS gives it.
+/// GPU adapter by the name its OS gives it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct GpuAdapter(os::AdapterId);
 
@@ -80,38 +86,42 @@ impl GpuAdapter {
         self.0
     }
 
-    /// Linux GPU of this DRM render node, major and minor.
+    /// Linux GPU of the DRM render node numbered `major` and `minor`.
     #[cfg(target_os = "linux")]
     pub fn from_render_node(major: u32, minor: u32) -> Self {
         Self((major, minor))
     }
 
-    /// DRM render node of a Linux GPU, major and minor.
+    /// DRM render node of a Linux GPU as its major and minor numbers.
     #[cfg(target_os = "linux")]
     pub fn render_node(&self) -> (u32, u32) {
         self.0
     }
 }
 
-/// Returns the adapter of `choice`, found once for the process.
-pub(crate) fn adapter(choice: GpuChoice) -> Result<GpuAdapter, String> {
-    static ADAPTER: OnceLock<Result<GpuAdapter, String>> = OnceLock::new();
-    ADAPTER.get_or_init(|| os::adapter(choice)).clone()
+/// Returns the adapter of `choice` as the system shows it now.
+pub(crate) fn find_adapter(choice: GpuChoice) -> Result<GpuAdapter, GpuFramesError> {
+    os::adapter(choice)
 }
 
-/// Pins Chromium's GPU process to the adapter of `choice`.
-pub(crate) fn apply_gpu_frames_flags(flags: &mut ChromiumFlags, choice: Option<GpuChoice>) {
-    let Some(choice) = choice else {
-        return;
-    };
-    match adapter(choice).map(os::pin_switch) {
-        Ok(Some((switch, value))) => flags.set_with_value(switch, value),
-        Ok(None) => {}
-        Err(problem) => warn!("no GPU to pin Chromium to: {problem}"),
+/// Pins Chromium's GPU process to `adapter` (the frame rings' GPU the
+/// application found at its start).
+pub(crate) fn apply_gpu_frames_flags(
+    flags: &mut ChromiumFlags,
+    adapter: Option<&Result<GpuAdapter, GpuFramesError>>,
+) {
+    match adapter {
+        None => {}
+        Some(Ok(adapter)) => {
+            if let Some((switch, value)) = os::pin_switch(*adapter) {
+                flags.set_with_value(switch, value);
+            }
+        }
+        Some(Err(problem)) => warn!("no GPU to pin Chromium to: {}", chain(problem)),
     }
 }
 
-/// Name of a slot, never given twice. A host imports a slot once per name.
+/// Name of a slot. No name is given twice. A host imports a slot once per name.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct SlotId(u64);
 
@@ -128,7 +138,7 @@ pub(in crate::offscreen) struct Shape {
 enum Stage {
     Free,
     Writing,
-    /// Holds a frame no lease has taken
+    /// Holding a frame no lease has taken.
     Ready,
     Leased,
 }
@@ -139,11 +149,11 @@ struct Slot<N> {
     id: SlotId,
     shape: Shape,
     stage: Stage,
-    /// Order of the frame it holds among all published
+    /// Order of the frame it holds among all published frames.
     number: u64,
-    /// Part of the slot that holds the page
+    /// Part of the slot that holds the page.
     valid: PixelRect,
-    /// Its device is gone; it leaves the ring when its lease ends
+    /// Whether its device is gone; it leaves the ring when its lease ends.
     retired: bool,
     native: Arc<N>,
 }
@@ -151,9 +161,9 @@ struct Slot<N> {
 /// Where the next frame goes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Claim {
-    /// This slot, now being written.
+    /// This slot now being written.
     Slot(SlotId),
-    /// A new slot, for [`Ring::add`].
+    /// New slot for [`Ring::add`].
     Make,
     /// Nowhere; leases hold every slot.
     Full,
@@ -171,16 +181,16 @@ struct Taken<N> {
 #[derive(Debug)]
 struct State<N> {
     slots: Vec<Slot<N>>,
-    /// Shape of the newest frame; a slot of another leaves the ring when free
+    /// Shape of the newest frame; a slot of another leaves the ring when free.
     shape: Option<Shape>,
     next_id: u64,
     next_number: u64,
-    /// A frame found every slot leased
+    /// Whether a frame found every slot leased.
     starved: bool,
 }
 
-/// Slots of one browser, shared by CEF's UI thread and the host's threads. The
-/// lock is held for a change of state only, never across a GPU wait.
+/// Slots of one browser shared by CEF's UI thread and the host's threads. The
+/// lock is held for a change of state only and never across a GPU wait.
 #[derive(Debug)]
 pub(super) struct Ring<N> {
     state: Mutex<State<N>>,
@@ -204,9 +214,9 @@ impl<N> Ring<N> {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Claims a slot for a frame of `shape`. A free slot goes first, then a
-    /// new one, which keeps the newest frame leasable during the write. The
-    /// oldest frame no lease took goes last.
+    /// Claims a slot for a frame of `shape` in order of preference: a free
+    /// slot, a new one and the oldest frame no lease took. A new slot keeps the
+    /// newest frame leasable during the write.
     pub(super) fn claim(&self, shape: Shape) -> Claim {
         let mut state = self.state();
         if state.shape != Some(shape) {
@@ -245,8 +255,8 @@ impl<N> Ring<N> {
         Claim::Slot(slot.id)
     }
 
-    /// Adds a slot of `shape` the writer made for a [`Claim::Make`], being
-    /// written. Returns its name.
+    /// Adds a slot of `shape` the writer made for a [`Claim::Make`]. The slot
+    /// starts out being written. Returns its name.
     pub(super) fn add(&self, shape: Shape, native: N) -> SlotId {
         let mut state = self.state();
         let id = SlotId(state.next_id);
@@ -268,7 +278,8 @@ impl<N> Ring<N> {
         self.state().slots.iter().any(|slot| slot.id == id)
     }
 
-    /// Publishes the frame just written to `id`, the page in its `valid` part.
+    /// Publishes the frame just written to `id` with the page in its `valid`
+    /// part.
     pub(super) fn publish(&self, id: SlotId, valid: PixelRect) {
         let mut state = self.state();
         let number = state.next_number;
@@ -280,8 +291,8 @@ impl<N> Ring<N> {
         }
     }
 
-    /// Takes every slot out of the ring, a lost device's. A leased one goes when
-    /// its lease ends.
+    /// Takes every slot of a lost device out of the ring. A leased one goes
+    /// when its lease ends.
     pub(super) fn retire_slots(&self) {
         let mut state = self.state();
         state.slots.retain(|slot| slot.stage == Stage::Leased);
@@ -290,7 +301,7 @@ impl<N> Ring<N> {
         }
     }
 
-    /// Frees `id`, whose write failed.
+    /// Frees `id` after its write failed.
     pub(super) fn abandon(&self, id: SlotId) {
         if let Some(slot) = self.state().slots.iter_mut().find(|slot| slot.id == id) {
             slot.stage = Stage::Free;
@@ -327,8 +338,8 @@ impl<N> Ring<N> {
     }
 
     /// Ends the lease of `id`. A slot of an older shape leaves the ring.
-    /// Returns whether a frame was lost for want of a slot, which a fresh one
-    /// makes up for.
+    /// Returns whether a frame was lost for want of a slot. A fresh frame makes
+    /// up for it.
     fn give_back(&self, id: SlotId) -> bool {
         let mut state = self.state();
         let current = state.shape;
@@ -344,7 +355,7 @@ impl<N> Ring<N> {
     }
 }
 
-/// Frames of an offscreen browser as slots of a ring, from
+/// Frames of an offscreen browser as slots of a ring through
 /// [`OffscreenBrowser::gpu_frames`](crate::OffscreenBrowser::gpu_frames).
 /// Clones share the ring.
 #[derive(Clone)]
@@ -367,8 +378,8 @@ impl fmt::Debug for GpuFrames {
 }
 
 impl GpuFrames {
-    /// Frames of `ring` on `adapter`, `refresh` asking for a frame lost for want
-    /// of a slot.
+    /// Frames of `ring` on `adapter` where `refresh` asks for a frame lost for
+    /// want of a slot.
     pub(super) fn new(ring: Arc<NativeRing>, adapter: GpuAdapter, refresh: Refresh) -> Self {
         Self {
             ring,
@@ -377,16 +388,24 @@ impl GpuFrames {
         }
     }
 
-    /// GPU the ring's slots live on, the only one that can open them.
+    /// GPU the ring's slots live on. Only it can open them.
     pub fn adapter(&self) -> GpuAdapter {
         self.adapter
     }
 
-    /// Leases the newest frame not yet leased, None when no new one waits.
+    /// Returns whether the slot `slot` is still in the ring. A slot that left
+    /// never returns. A host drops what it made of it.
+    pub fn holds(&self, slot: SlotId) -> bool {
+        self.ring.holds(slot)
+    }
+
+    /// Leases the newest frame not yet leased or returns `None` when no new one
+    /// waits.
     ///
     /// Older frames go back to the ring. A host keeps the lease of the frame it
     /// shows until a newer one comes. Leases past one take slots from the
-    /// frames to come, which are dropped once leases hold every slot.
+    /// frames to come. Those frames are dropped once leases hold every slot.
+    #[must_use = "a lease dropped at once gives its frame back unseen"]
     pub fn latest(&self) -> Option<GpuFrame> {
         let taken = self.ring.take()?;
         Some(GpuFrame {
@@ -397,8 +416,9 @@ impl GpuFrames {
     }
 }
 
-/// Frame leased from a ring, from [`GpuFrames::latest`]. Dropping it returns its
-/// slot.
+/// Frame leased from a ring through [`GpuFrames::latest`]. Dropping it returns
+/// its slot.
+#[must_use = "a lease dropped at once gives its frame back unseen"]
 pub struct GpuFrame {
     ring: Arc<NativeRing>,
     refresh: Refresh,
@@ -415,7 +435,7 @@ impl fmt::Debug for GpuFrame {
 }
 
 impl GpuFrame {
-    /// Name of the slot. A host imports the slot once, when it first sees the
+    /// Name of the slot. A host imports the slot once when it first sees the
     /// name.
     pub fn slot(&self) -> SlotId {
         self.taken.id
@@ -442,11 +462,11 @@ impl GpuFrame {
         self.taken.valid
     }
 
-    /// Windows NT handle of the slot's shared D3D11 texture, without a keyed
+    /// Windows NT handle of the slot's shared D3D11 texture without a keyed
     /// mutex. Open it once per slot with `ID3D12Device::OpenSharedHandle`,
     /// `ID3D11Device1::OpenSharedResource1` or Vulkan's `D3D11_TEXTURE_BIT`.
-    /// The ring writes a slot whenever no lease holds it, which makes a read
-    /// outside a lease a read of a frame in progress.
+    /// The ring writes a slot whenever no lease holds it. A read outside a
+    /// lease reads a frame in progress.
     #[cfg(windows)]
     pub fn handle(&self) -> std::os::windows::io::BorrowedHandle<'_> {
         use std::os::windows::io::AsHandle;
@@ -454,16 +474,21 @@ impl GpuFrame {
     }
 
     /// macOS IOSurface of the slot. Wrap it once per slot in a texture of the
-    /// host's Metal device. The ring writes a slot whenever no lease holds it,
-    /// which makes a read outside a lease a read of a frame in progress.
+    /// host's Metal device. The ring writes a slot whenever no lease holds it.
+    /// A read outside a lease reads a frame in progress.
     #[cfg(target_os = "macos")]
     pub fn io_surface(&self) -> &objc2_io_surface::IOSurfaceRef {
         self.taken.native.surface()
     }
 
-    /// Linux dmabuf of the slot, one plane. Import it once per slot. The ring
-    /// writes a slot whenever no lease holds it, which makes a read outside a
-    /// lease a read of a frame in progress.
+    /// Linux dmabuf of the slot in one plane. Import it once per slot. The
+    /// ring writes a slot whenever no lease holds it. A read outside a lease
+    /// reads a frame in progress.
+    ///
+    /// The ring gives a written slot to `VK_QUEUE_FAMILY_EXTERNAL` in
+    /// `VK_IMAGE_LAYOUT_GENERAL`. A Vulkan host of the same GPU and driver
+    /// takes it from there at each lease and gives it back the same way before
+    /// the lease ends.
     #[cfg(target_os = "linux")]
     pub fn dmabuf(&self) -> super::DmabufPlane<'_> {
         use std::os::fd::AsFd;
@@ -521,8 +546,8 @@ mod tests {
         }
     }
 
-    /// Writes a frame into whatever `ring` claims, making a slot when asked,
-    /// and returns the slot.
+    /// Writes a frame into whatever `ring` claims and returns the slot. Makes a
+    /// slot when asked.
     fn write(ring: &Ring<()>, shape: Shape, width: u32) -> Option<SlotId> {
         let id = match ring.claim(shape) {
             Claim::Slot(id) => id,
@@ -595,7 +620,7 @@ mod tests {
         assert!(!ring.holds(waiting));
         assert!(ring.holds(larger));
 
-        // Its lease ended, the old shape's slot leaves too
+        // Once its lease ends the old shape's slot leaves too
         ring.give_back(held.id);
         assert!(!ring.holds(leased));
     }

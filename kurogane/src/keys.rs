@@ -18,14 +18,14 @@ use crate::keyboard::{LogicalKey, PhysicalCode, us_characters};
 use crate::runtime::AppHandle;
 use crate::shortcuts::Shortcut;
 
-/// A key the user pressed, passed to [`App::on_key`](crate::App::on_key).
+/// Key the user pressed for [`App::on_key`](crate::App::on_key).
 #[derive(Debug, Clone)]
 pub struct KeyPress {
     code: PhysicalCode,
     key: LogicalKey,
     text: Option<String>,
-    /// Windows virtual-key code CEF reports on every OS, which Chromium's
-    /// shortcuts match on
+    /// Windows virtual-key code CEF reports on every OS. Chromium's
+    /// shortcuts match on it.
     virtual_key: u32,
     modifiers: Modifiers,
     in_editable_field: bool,
@@ -34,7 +34,7 @@ pub struct KeyPress {
 }
 
 impl KeyPress {
-    /// The press CEF reports as `event` in `browser`.
+    /// Press CEF reports as `event` in `browser`.
     pub(crate) fn from_cef(event: &KeyEvent, browser: Option<BrowserId>) -> Self {
         let printable = |unit: u16| char::from_u32(u32::from(unit)).filter(|c| !c.is_control());
         let virtual_key = u32::try_from(event.windows_key_code).unwrap_or(0);
@@ -65,36 +65,36 @@ impl KeyPress {
         Self { command, ..self }
     }
 
-    /// The key's place on the keyboard, the same in every layout.
+    /// Key's place on the keyboard; the same in every layout.
     pub fn code(&self) -> PhysicalCode {
         self.code
     }
 
-    /// What the key means in the layout, the character it types without
-    /// Ctrl or Cmd or a named key. Shift+W is `"W"` and Ctrl+W `"w"`.
+    /// What the key means in the layout (the character it types without
+    /// Ctrl or Cmd or a named key). Shift+W is `"W"` and Ctrl+W `"w"`.
     pub fn key(&self) -> &LogicalKey {
         &self.key
     }
 
-    /// Windows virtual-key code of the key, as Chromium's shortcuts know it.
+    /// Windows virtual-key code of the key as Chromium's shortcuts know it.
     pub(crate) fn virtual_key(&self) -> u32 {
         self.virtual_key
     }
 
-    /// The modifier keys held with it.
+    /// Modifier keys held with it.
     pub fn modifiers(&self) -> Modifiers {
         self.modifiers
     }
 
-    /// Returns the text the press types. There is none with a modifier that
-    /// turns it into a control character (Ctrl+W) and none for keys that
-    /// type nothing (F5, the arrows).
+    /// Text the press types. There is none with a modifier that turns it
+    /// into a control character (Ctrl+W) and none for keys that type
+    /// nothing (F5 and the arrows).
     pub fn text(&self) -> Option<&str> {
         self.text.as_deref()
     }
 
     /// Whether the focus is in a field the user types into (an input, a
-    /// text area, an editable element).
+    /// text area or an editable element).
     pub fn in_editable_field(&self) -> bool {
         self.in_editable_field
     }
@@ -104,15 +104,15 @@ impl KeyPress {
         self.modifiers.has(flag::IS_REPEAT)
     }
 
-    /// The browser the key went to.
+    /// Browser the key went to.
     pub fn browser(&self) -> Option<BrowserId> {
         self.browser
     }
 
-    /// Returns the command the key runs as one of Kurogane's shortcuts on
-    /// any OS. Ctrl+W (Cmd+W on macOS) is [`Close`](ChromeCommand::Close).
-    /// Ctrl+R and F5 are [`Reload`](ChromeCommand::Reload). Ctrl+Shift+I
-    /// (Cmd+Option+I) and F12 are [`DevTools`](ChromeCommand::DevTools).
+    /// Command the key runs as one of Kurogane's shortcuts on any OS. Ctrl+W
+    /// (Cmd+W on macOS) is [`Close`](ChromeCommand::Close). Ctrl+R and F5
+    /// are [`Reload`](ChromeCommand::Reload). Ctrl+Shift+I (Cmd+Option+I)
+    /// and F12 are [`DevTools`](ChromeCommand::DevTools).
     /// macOS's Cmd+Q quits and names no command. A browser embedded in the
     /// application's own window runs no shortcut and names none.
     pub fn command(&self) -> Option<ChromeCommand> {
@@ -120,11 +120,12 @@ impl KeyPress {
     }
 }
 
-/// Returns the key of the native code CEF reports, `Unidentified` for one
-/// Chromium names no key for. On Windows a value above 0xffff is the lParam
-/// of a native key message (the scan code in bits 16 to 23, bit 24 for an
-/// extended key) and any other the scan code itself, 0xe000 for an extended
-/// key, as Chromium gives it for an event of no native message.
+/// Returns the key of the native code `native` CEF reports; `Unidentified`
+/// for one Chromium names no key for. On Windows a value above 0xffff is the
+/// lParam of a native key message (the scan code in bits 16 to 23 and bit 24
+/// for an extended key). Any other value is the scan code itself (with
+/// 0xe000 for an extended key) as Chromium gives it for an event of no native
+/// message.
 fn physical_code(native: i32) -> PhysicalCode {
     #[cfg(target_os = "windows")]
     let code = {
@@ -149,9 +150,9 @@ fn physical_code(native: i32) -> PhysicalCode {
 }
 
 /// Returns the character a Ctrl chord types without Ctrl. Chromium reports
-/// the chord's character as a control character, the character's low five
-/// bits. The virtual key's US character settles it, else the one other
-/// character that fits and is no letter.
+/// the chord's character as a control character (the character's low five
+/// bits). The virtual key's US character settles it when it fits; otherwise
+/// the one other character that fits and is no letter does.
 fn without_ctrl(control: u16, virtual_key: u32, modifiers: Modifiers) -> Option<char> {
     let [unshifted, shifted] = us_characters(virtual_key)?;
     if !modifiers.ctrl() || control >= 0x20 {
@@ -179,8 +180,8 @@ fn without_ctrl(control: u16, virtual_key: u32, modifiers: Modifiers) -> Option<
     }
 }
 
-/// CEF's event flags this module reads (cef_types.h, cef_event_flags_t), as
-/// the `u32` a key event carries them in. tanso's own constants wrap a C
+/// CEF's event flags this module reads (cef_event_flags_t in cef_types.h)
+/// as the `u32` a key event carries them in. tanso's own constants wrap a C
 /// `int` on Windows and an `unsigned int` elsewhere; a test holds these to
 /// them on every platform.
 pub(crate) mod flag {
@@ -198,6 +199,7 @@ pub(crate) mod flag {
     pub const IS_RIGHT: u32 = 1 << 11;
     pub const ALTGR_DOWN: u32 = 1 << 12;
     pub const IS_REPEAT: u32 = 1 << 13;
+    pub const PRECISION_SCROLLING_DELTA: u32 = 1 << 14;
 }
 
 /// Modifier keys held and locks on with a key or an offscreen browser's
@@ -209,11 +211,14 @@ impl Modifiers {
     pub const NONE: Self = Self(0);
     pub const SHIFT: Self = Self(flag::SHIFT_DOWN);
     pub const CONTROL: Self = Self(flag::CONTROL_DOWN);
-    /// Alt, Option on macOS.
+    /// Alt (Option on macOS).
     pub const ALT: Self = Self(flag::ALT_DOWN);
-    /// Cmd on macOS, the Windows key elsewhere.
+    /// Cmd on macOS and the Windows key elsewhere.
     pub const META: Self = Self(flag::COMMAND_DOWN);
+    /// AltGr typing a layout's third level. macOS has none.
+    pub const ALT_GRAPH: Self = Self(flag::ALTGR_DOWN);
     pub const CAPS_LOCK: Self = Self(flag::CAPS_LOCK_ON);
+    /// Num Lock. macOS has none.
     pub const NUM_LOCK: Self = Self(flag::NUM_LOCK_ON);
 
     fn has(self, flag: u32) -> bool {
@@ -228,19 +233,32 @@ impl Modifiers {
         self.has(flag::CONTROL_DOWN)
     }
 
-    /// Alt, Option on macOS.
+    /// Whether Alt (Option on macOS) is held.
     pub fn alt(self) -> bool {
         self.has(flag::ALT_DOWN)
     }
 
-    /// Cmd on macOS, the Windows key elsewhere.
+    /// Whether Cmd on macOS or the Windows key elsewhere is held.
     pub fn meta(self) -> bool {
         self.has(flag::COMMAND_DOWN)
     }
 
+    /// Whether AltGr (typing a layout's third level) is held.
+    pub fn alt_graph(self) -> bool {
+        self.has(flag::ALTGR_DOWN)
+    }
+
+    pub fn caps_lock(self) -> bool {
+        self.has(flag::CAPS_LOCK_ON)
+    }
+
+    pub fn num_lock(self) -> bool {
+        self.has(flag::NUM_LOCK_ON)
+    }
+
     /// Returns whether the modifier of the platform's shortcuts is held (Cmd
-    /// on macOS, Ctrl elsewhere). Ctrl+W on Windows and Linux and Cmd+W on
-    /// macOS both have it.
+    /// on macOS and Ctrl elsewhere). Ctrl+W on Windows and Linux and Cmd+W
+    /// on macOS both have it.
     pub fn primary(self) -> bool {
         if cfg!(target_os = "macos") {
             self.meta()
@@ -249,7 +267,7 @@ impl Modifiers {
         }
     }
 
-    /// Whether no modifier is held (Shift included).
+    /// Returns whether no modifier is held (Shift included).
     pub fn none(self) -> bool {
         !(self.shift() || self.ctrl() || self.alt() || self.meta())
     }
@@ -259,9 +277,10 @@ impl Modifiers {
         self.0 & (flag::SHIFT_DOWN | flag::CONTROL_DOWN | flag::ALT_DOWN | flag::COMMAND_DOWN)
     }
 
-    /// Returns CEF's flags of the modifier keys held and the locks on.
+    /// Returns CEF's flags of the modifier keys held (AltGr among them) and
+    /// the locks on.
     pub(crate) fn state(self) -> u32 {
-        self.chord() | self.0 & (flag::CAPS_LOCK_ON | flag::NUM_LOCK_ON)
+        self.chord() | self.0 & (flag::ALTGR_DOWN | flag::CAPS_LOCK_ON | flag::NUM_LOCK_ON)
     }
 }
 
@@ -279,16 +298,16 @@ impl BitOrAssign for Modifiers {
     }
 }
 
-/// The answer of [`App::on_key`](crate::App::on_key).
+/// Answer of [`App::on_key`](crate::App::on_key).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 #[non_exhaustive]
 pub enum KeyDecision {
     /// The key goes on in Kurogane's order on every OS. A shortcut that
-    /// closes the window or quits (Ctrl+W, Cmd+Q on macOS) runs before the
+    /// closes the window or quits (Ctrl+W or Cmd+Q on macOS) runs before the
     /// page sees the key. The page never gets it. Every other shortcut
-    /// (Ctrl+F, Ctrl+P, Ctrl+R, F5) reaches the page first and runs only if
-    /// the page does not prevent the key's default. Kurogane refuses the
-    /// commands of Chromium's keys for new tabs and windows (Ctrl+T,
+    /// (Ctrl+F, Ctrl+P, Ctrl+R and F5) reaches the page first and runs only
+    /// if the page does not prevent the key's default. Kurogane refuses the
+    /// commands of Chromium's keys for new tabs and windows (Ctrl+T and
     /// Ctrl+N). Those keys reach the page as any key.
     #[default]
     Default,
@@ -399,7 +418,7 @@ mod tests {
         }
     }
 
-    /// W's native code on the platform
+    /// W's native code on the platform.
     const W: i32 = if cfg!(target_os = "windows") {
         0x11
     } else if cfg!(target_os = "macos") {

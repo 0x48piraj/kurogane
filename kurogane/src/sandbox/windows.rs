@@ -16,16 +16,16 @@ use std::sync::OnceLock;
 use crate::chromium_flags::ChromiumFlags;
 use crate::error::RuntimeError;
 
-/// Length of `cef_version_info_t::sandbox_compat_hash`, including its
+/// Length of `cef_version_info_t::sandbox_compat_hash` including its
 /// terminator.
 const HASH_LEN: usize = 17;
 
-/// CEF's `cef_version_info_t`, transcribed from `cef_version_info.h`.
+/// CEF's `cef_version_info_t` transcribed from `cef_version_info.h`.
 ///
-/// Declared here rather than taken from the generated bindings. It crosses
-/// the bootstrap's boundary rather than `libcef.dll`'s API. Nothing generates
-/// it. Only the offsets and the leading `size` are read. The fields are named
-/// to let the layout be checked against the header by eye.
+/// It is declared here rather than taken from the generated bindings. It
+/// crosses the bootstrap's boundary rather than `libcef.dll`'s API. Nothing
+/// generates it. Only the offsets and the leading `size` are read. The fields
+/// are named to let the layout be checked against the header by eye.
 #[repr(C)]
 struct VersionInfo {
     size: usize,
@@ -37,7 +37,8 @@ struct VersionInfo {
     chrome_version_minor: c_int,
     chrome_version_build: c_int,
     chrome_version_patch: c_int,
-    /// Added in CEF API 14600. Present only when `size` covers it.
+    /// Sandbox ABI tag added in CEF API 14600. It is present only when `size`
+    /// covers it.
     sandbox_compat_hash: [c_char; HASH_LEN],
 }
 
@@ -47,8 +48,8 @@ const HASH_OFFSET: usize = std::mem::offset_of!(VersionInfo, sandbox_compat_hash
 /// Smallest reported `size` that still contains `sandbox_compat_hash`
 /// (CEF's `CEF_VERSION_INFO_SIZE_WITH_SANDBOX_HASH`).
 ///
-/// Smaller than the padded `size_of` a current bootstrap reports and larger
-/// than what a bootstrap older than CEF API 14600 reports.
+/// It is smaller than the padded `size_of` a current bootstrap reports and
+/// larger than what a bootstrap older than CEF API 14600 reports.
 const SIZE_WITH_SANDBOX_HASH: usize = HASH_OFFSET + HASH_LEN;
 
 /// `cef_api_hash` entry selecting `CEF_SANDBOX_COMPAT_HASH`.
@@ -56,21 +57,20 @@ const API_HASH_SANDBOX_COMPAT: c_int = 3;
 
 /// State supplied by the CEF bootstrap.
 struct Bootstrap {
-    /// Opaque sandbox state supplied by the bootstrap
+    /// Opaque sandbox state supplied by the bootstrap.
     sandbox_info: *mut c_void,
 
-    /// Sandbox ABI tag supplied by the bootstrap, when available
+    /// Sandbox ABI tag supplied by the bootstrap when available.
     sandbox_hash: Option<String>,
 }
 
 // SAFETY: the only field that is not `Send` is a pointer this crate never
-// dereferences. It is handed back to CEF, which owns what it addresses, from
-// whichever thread starts the runtime.
+// dereferences. Whichever thread starts the runtime hands it back to CEF; CEF
+// owns what it addresses
 unsafe impl Send for Bootstrap {}
 
-// SAFETY: `BOOTSTRAP` is written once, from the entry point and every later
-// access only copies the pointer's value, which is not a use of what it
-// addresses.
+// SAFETY: the entry point writes `BOOTSTRAP` once and every later access only
+// copies the pointer's value; copying it is no use of what it addresses
 unsafe impl Sync for Bootstrap {}
 
 static BOOTSTRAP: OnceLock<Bootstrap> = OnceLock::new();
@@ -87,21 +87,22 @@ pub(super) fn apply_disabled(flags: &mut ChromiumFlags) {
 /// [`sandbox_entry!`](crate::sandbox_entry) reaches this through
 /// `kurogane::__private`.
 ///
-/// Returns the process exit code, 1 if `entry` panics or the process was
-/// already entered. Kurogane's helper processes exit from inside `entry`.
+/// Returns the process exit code (1 when `entry` panics or the process was
+/// already entered). Kurogane's helper processes exit from inside `entry`.
 /// Only the browser process returns through here in practice.
 ///
 /// # Safety
 ///
-/// The pointers must be the bootstrap's own arguments, unmodified.
+/// `sandbox_info` and `version_info` must be the bootstrap's own unmodified
+/// arguments.
 pub unsafe fn enter(sandbox_info: *mut c_void, version_info: *mut c_void, entry: fn()) -> c_int {
-    // SAFETY: `version_info` is this function's own argument, which the
-    // caller's contract states is the bootstrap's `cef_version_info_t` (or
-    // null). The bootstrap owns it for the whole of this call.
+    // SAFETY: by the caller's contract `version_info` is the bootstrap's
+    // `cef_version_info_t` (or null); the bootstrap owns it for the whole of
+    // this call
     let sandbox_hash = unsafe { read_sandbox_hash(version_info) };
 
     // The bootstrap enters once per process. A second entry would start a
-    // second runtime on the first one's sandbox state, so it is refused
+    // second runtime on the first one's sandbox state and is refused
     let bootstrap = Bootstrap {
         sandbox_info,
         sandbox_hash,
@@ -110,7 +111,7 @@ pub unsafe fn enter(sandbox_info: *mut c_void, version_info: *mut c_void, entry:
         return 1;
     }
 
-    // The bootstrap keeps the library loaded and records the exit code, so a
+    // The bootstrap keeps the library loaded and records the exit code; a
     // panic is reported rather than aborted across the C boundary
     match std::panic::catch_unwind(entry) {
         Ok(()) => 0,
@@ -133,11 +134,11 @@ unsafe fn read_sandbox_hash(version_info: *mut c_void) -> Option<String> {
         return None;
     }
 
-    // SAFETY: `version_info` is non-null, checked above and by this
+    // SAFETY: `version_info` is non-null (checked above) and by this
     // function's contract points at a `cef_version_info_t`. Every version of
-    // that structure begins with its `size`, so those bytes are initialized
+    // that structure begins with its `size`; those bytes are initialized
     // whatever the bootstrap's CEF version. The read is unaligned because
-    // nothing here establishes the pointer's alignment.
+    // nothing here establishes the pointer's alignment
     let size = unsafe { version_info.cast::<usize>().read_unaligned() };
 
     if size < SIZE_WITH_SANDBOX_HASH {
@@ -145,10 +146,10 @@ unsafe fn read_sandbox_hash(version_info: *mut c_void) -> Option<String> {
     }
 
     // SAFETY: `size` is the structure's own reported length and covers
-    // `HASH_OFFSET + HASH_LEN`, checked above, so the offset and the read
-    // both stay inside the allocation the caller pointed at. `offset_of!`
-    // places the field where the C header does. Any bit pattern is a valid
-    // `[u8; HASH_LEN]`, so the bytes need not be a well-formed string here.
+    // `HASH_OFFSET + HASH_LEN` (checked above); the offset and the read both
+    // stay inside the allocation the caller pointed at. `offset_of!` places
+    // the field where the C header does. Any bit pattern is a valid
+    // `[u8; HASH_LEN]`; the bytes need not be a well-formed string here
     let field = unsafe {
         version_info
             .cast::<u8>()
@@ -164,7 +165,7 @@ unsafe fn read_sandbox_hash(version_info: *mut c_void) -> Option<String> {
     tag(field).map(str::to_owned)
 }
 
-/// Returns the sandbox state to give CEF, or null when the application was not
+/// Returns the sandbox state to give CEF or null when the application was not
 /// launched by the bootstrap.
 pub(super) fn sandbox_info() -> *mut u8 {
     BOOTSTRAP.get().map_or(std::ptr::null_mut(), |bootstrap| {
@@ -174,7 +175,7 @@ pub(super) fn sandbox_info() -> *mut u8 {
 
 /// Confirms the application can enter Chromium's sandbox.
 ///
-/// Requires the bootstrap and requires it to agree with `libcef.dll` about
+/// It requires the bootstrap and requires it to agree with `libcef.dll` about
 /// the sandbox ABI. The two are separate binaries. A mismatched pair would
 /// leave the broker and its targets talking past each other.
 pub(super) fn preflight(_cef_root: &Path) -> Result<(), RuntimeError> {
@@ -205,7 +206,7 @@ pub(super) fn preflight(_cef_root: &Path) -> Result<(), RuntimeError> {
         (Some(bootstrap_hash), Some(runtime_hash)) if bootstrap_hash == runtime_hash => Ok(()),
         // Before CEF API 14600 neither side published a tag; nothing to compare
         (None, None) => Ok(()),
-        // A tag on one side only is a bootstrap from another release, or a
+        // A tag on one side only is a bootstrap from another release or a
         // field that is present but unreadable
         (bootstrap_hash, runtime_hash) => Err(RuntimeError::SandboxUnavailable {
             reason: format!(
@@ -236,11 +237,12 @@ fn runtime_sandbox_hash() -> Option<&'static str> {
     }
 
     // SAFETY: CEF returns a NUL-terminated string it owns and keeps for the
-    // lifetime of the library, which outlives the runtime
+    // lifetime of the library; the library outlives the runtime
     tag(unsafe { CStr::from_ptr(hash) })
 }
 
-/// Interprets a sandbox ABI tag, or `None` when it is blank or not UTF-8.
+/// Returns `text` as a sandbox ABI tag or `None` when it is blank or not
+/// UTF-8.
 ///
 /// CEF leaves the tag empty rather than absent on platforms without one.
 fn tag(text: &CStr) -> Option<&str> {
@@ -251,8 +253,8 @@ fn tag(text: &CStr) -> Option<&str> {
 mod tests {
     use super::*;
 
-    /// A `cef_version_info_t` the bootstrap could have passed, allocated to
-    /// exactly the length it reports.
+    /// Returns a `cef_version_info_t` the bootstrap could have passed. The
+    /// buffer is exactly as long as the length it reports.
     ///
     /// The exact length is the point. An older bootstrap's structure really
     /// does end early. Reading the hash out of one is a real out-of-bounds
@@ -271,9 +273,10 @@ mod tests {
 
     #[test]
     fn the_hash_offset_follows_cef_s_layout() {
-        // A `size_t`, then the eight version fields, then the hash: 40 and 57
-        // on a 64-bit build. Computed by hand here so that adding or removing
-        // a field in `VersionInfo` without meaning to has to fail something.
+        // A `size_t` comes first, the eight version fields next and the hash
+        // last (40 and 57 on a 64-bit build). The sum is computed by hand so
+        // that adding or removing a field in `VersionInfo` without meaning to
+        // has to fail something
         assert_eq!(HASH_OFFSET, size_of::<usize>() + size_of::<[c_int; 8]>());
         assert_eq!(SIZE_WITH_SANDBOX_HASH, HASH_OFFSET + HASH_LEN);
     }

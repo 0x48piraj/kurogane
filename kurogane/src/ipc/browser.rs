@@ -1,4 +1,4 @@
-//! CEF IPC message browser process entrypoint
+//! Browser-process entry point of CEF IPC messages.
 //!
 //! Boundary between CEF's message system and the IPC infrastructure.
 
@@ -28,15 +28,16 @@ pub fn handle_ipc_message(
     let frame_id = FrameId::of(frame);
     let Some(received) = receive_from_renderer(message, app.renderer_sandbox()) else {
         debug!("[IPC Browser] failed to extract message");
-        // One the page cannot know was lost still closes, so its frame's
+        // A message the page cannot know was lost still closes; its frame's
         // queued messages never wait for it
         browser_outbox::close_unread(frame, frame_id);
         return true;
     };
     let envelope = received.envelope();
 
-    // Everything sent while the message is handled leaves together, with the
-    // answer that closes it when it asked for one, however it ends
+    // Everything sent while the message is handled leaves together however
+    // handling ends. The answer that closes the message leaves with it when
+    // the message asked for one
     let _scope = Scope::begin(frame, frame_id.clone(), envelope.flags & FLAG_ANSWERS != 0);
 
     if envelope.flags & !KNOWN_FLAGS != 0 {
@@ -47,9 +48,9 @@ pub fn handle_ipc_message(
         return true;
     }
 
-    // Not registered yet, or no longer: nothing is dispatched or kept for
-    // the browser, and what the message opens is refused, so its sender
-    // does not wait forever
+    // A browser not registered yet or no longer gets nothing dispatched or
+    // kept. What the message opens is refused; its sender does not wait
+    // forever
     let Some(browser_id) = browser_id else {
         debug!(
             "[IPC Browser] message from unregistered browser cef_id={}",
@@ -91,9 +92,9 @@ pub fn handle_ipc_message(
     routed
 }
 
-/// Returns the messages `envelope` carries, itself or a batch's items in
-/// order. An item is a message of its own, never a batch, that asks for no
-/// answers; any other item is dropped.
+/// Returns the messages `envelope` carries (itself or a batch's items in
+/// order). An item is a message of its own that is never a batch and asks
+/// for no answers; any other item is dropped.
 fn messages<'p>(
     envelope: &Envelope,
     payload: &'p [u8],

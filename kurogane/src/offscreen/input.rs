@@ -10,7 +10,7 @@ use tanso::MouseButtonType;
 
 use crate::keys::{Modifiers, flag};
 
-/// A mouse button. CEF sends no other.
+/// Mouse button. CEF sends no other.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum PointerButton {
@@ -20,7 +20,7 @@ pub enum PointerButton {
 }
 
 impl PointerButton {
-    /// CEF's flag of the button held.
+    /// Returns the button as CEF's flag of a held button.
     fn held(self) -> u32 {
         match self {
             Self::Left => flag::LEFT_MOUSE_BUTTON,
@@ -29,7 +29,7 @@ impl PointerButton {
         }
     }
 
-    /// CEF's button type.
+    /// Returns the button as CEF's button type.
     pub(crate) fn cef(self) -> MouseButtonType {
         match self {
             Self::Left => MouseButtonType::LEFT,
@@ -39,19 +39,32 @@ impl PointerButton {
     }
 }
 
-/// How far a wheel turned. Positive `y` reveals the content above, positive
-/// `x` the content to the left.
+/// How far a wheel turned. Positive `y` reveals the content above; positive
+/// `x` reveals the content to the left.
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[non_exhaustive]
 pub enum WheelDelta {
-    /// Notches of a mouse wheel, each scrolling as far as the OS scrolls a
+    /// Notches of a mouse wheel. Each scrolls as far as the OS scrolls a
     /// windowed browser.
     Lines { x: f64, y: f64 },
-    /// Surface pixels of a touchpad or a smooth wheel, scrolled exactly.
+    /// Surface pixels of a touchpad or a smooth wheel scrolled exactly.
     Pixels { x: f64, y: f64 },
 }
 
-/// Pointer event as CEF takes it, in whole DIPs of the view.
+impl WheelDelta {
+    /// Returns whether both of its parts are finite numbers.
+    pub fn is_finite(self) -> bool {
+        let (Self::Lines { x, y } | Self::Pixels { x, y }) = self;
+        x.is_finite() && y.is_finite()
+    }
+}
+
+/// Pixels one turn of the wheel scrolls at most each way. CEF takes a turn as
+/// an i32 of its units at up to 3.6 a pixel on Windows; past this one would not
+/// fit.
+const MAX_TURN: f64 = (i32::MAX / 4) as f64;
+
+/// Pointer event as CEF takes it in whole DIPs of the view.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct PointerEvent {
     pub(crate) x: i32,
@@ -78,7 +91,7 @@ impl DoubleClick {
         height: 4.0,
     };
 
-    /// Returns the OS's bounds, Chromium's where the OS has none.
+    /// Returns the OS's bounds or Chromium's where the OS has none.
     pub(crate) fn of_os() -> Self {
         #[cfg(target_os = "windows")]
         {
@@ -122,7 +135,7 @@ impl DoubleClick {
     }
 }
 
-/// Last press, for counting clicks.
+/// Last press for counting clicks.
 #[derive(Clone, Copy, Debug)]
 struct Press {
     at: Instant,
@@ -142,7 +155,7 @@ pub(crate) struct Pointer {
     modifiers: u32,
     double_click: DoubleClick,
     last_press: Option<Press>,
-    /// Wheel DIPs not scrolled yet, each under one.
+    /// Wheel DIPs not scrolled yet (each under one).
     wheel_rest: (f64, f64),
 }
 
@@ -186,7 +199,7 @@ impl Pointer {
     }
 
     /// Presses `button` at `(x, y)` at `at` and returns the event with its
-    /// click count, at most three as Chromium counts.
+    /// click count. The count goes up to three as Chromium counts.
     pub(crate) fn pressed(
         &mut self,
         x: f64,
@@ -235,16 +248,19 @@ impl Pointer {
         (self.event(scale), count)
     }
 
-    /// Lets go of every held button without a click and returns the event at
-    /// the last position.
-    pub(crate) fn cancelled(&mut self, scale: f64) -> PointerEvent {
+    /// Returns whether a button is held. A drag the page starts needs one.
+    pub(crate) fn holds_button(&self) -> bool {
+        self.buttons != 0
+    }
+
+    /// Lets go of every held button without a click.
+    pub(crate) fn cancel(&mut self) {
         self.buttons = 0;
         self.last_press = None;
-        self.event(scale)
     }
 
     /// Turns the wheel by `delta` at the last position. Returns the event and
-    /// CEF's whole units, None while they come to nothing.
+    /// CEF's whole units or `None` while they come to nothing.
     pub(crate) fn wheel(
         &mut self,
         delta: WheelDelta,
@@ -255,18 +271,41 @@ impl Pointer {
             WheelDelta::Pixels { x, y } => (x / scale, y / scale),
         };
         let total = (self.wheel_rest.0 + dips.0, self.wheel_rest.1 + dips.1);
+        let turn = (
+            total.0.clamp(-MAX_TURN, MAX_TURN),
+            total.1.clamp(-MAX_TURN, MAX_TURN),
+        );
         // Rounded as a window's page rounds a notch of a fraction of pixels
         let ((across, scrolled_x), (down, scrolled_y)) = (
-            pixel_units(total.0.round(), true),
-            pixel_units(total.1.round(), false),
+            pixel_units(turn.0.round(), true),
+            pixel_units(turn.1.round(), false),
         );
-        // What CEF scrolls short or past stays for the next turn
+        // What CEF scrolls short or past stays for the next turn; a turn cut to
+        // what CEF takes carries nothing on
+        let rest = |turn: f64, total: f64, scrolled: i32| {
+            if turn == total {
+                let rest = turn - f64::from(scrolled);
+                // A large turn can overshoot in f32; drop it rather than
+                // carry it into the next normal wheel event.
+                if rest.abs() < 1.0 { rest } else { 0.0 }
+            } else {
+                0.0
+            }
+        };
         self.wheel_rest = (
-            total.0 - f64::from(scrolled_x),
-            total.1 - f64::from(scrolled_y),
+            rest(turn.0, total.0, scrolled_x),
+            rest(turn.1, total.1, scrolled_y),
         );
         let units = (across, down);
-        (units != (0, 0)).then(|| (self.event(scale), units))
+        (units != (0, 0)).then(|| {
+            let mut event = self.event(scale);
+            // Chromium animates a wheel scroll of pixels without it; the steps
+            // of a touchpad's pixels are smooth already
+            if let WheelDelta::Pixels { .. } = delta {
+                event.modifiers |= flag::PRECISION_SCROLLING_DELTA;
+            }
+            (event, units)
+        })
     }
 }
 
@@ -278,15 +317,15 @@ fn notch_pixels(across: bool) -> f64 {
     f64::from(scroll_count(across)) * 100.0 / 3.0
 }
 
-/// Returns the pixels a notch of a mouse wheel scrolls a windowed browser,
-/// Chromium's 120 on Linux.
+/// Returns the pixels a notch of a mouse wheel scrolls a windowed browser
+/// (Chromium's 120 on Linux).
 #[cfg(target_os = "linux")]
 fn notch_pixels(_across: bool) -> f64 {
     120.0
 }
 
-/// Returns the pixels a notch of a mouse wheel scrolls a windowed browser,
-/// Chromium's 40 a tick on macOS.
+/// Returns the pixels a notch of a mouse wheel scrolls a windowed browser
+/// (Chromium's 40 a tick on macOS).
 #[cfg(target_os = "macos")]
 fn notch_pixels(_across: bool) -> f64 {
     40.0
@@ -315,7 +354,7 @@ fn scroll_count(across: bool) -> f32 {
     count as f32
 }
 
-/// Returns CEF's whole wheel units of `pixels` whole pixels, `across` or down,
+/// Returns CEF's whole wheel units of `pixels` whole pixels `across` or down
 /// with the pixels CEF scrolls for them.
 #[cfg(target_os = "windows")]
 fn pixel_units(pixels: f64, across: bool) -> (i32, i32) {
@@ -325,7 +364,7 @@ fn pixel_units(pixels: f64, across: bool) -> (i32, i32) {
 }
 
 /// Returns CEF's whole wheel units of `pixels` whole pixels with the pixels
-/// CEF scrolls for them, which macOS and Linux take as pixels.
+/// CEF scrolls for them. macOS and Linux take the units as pixels.
 #[cfg(not(target_os = "windows"))]
 fn pixel_units(pixels: f64, _across: bool) -> (i32, i32) {
     (pixels as i32, pixels as i32)
@@ -426,12 +465,23 @@ mod tests {
     }
 
     #[test]
+    fn a_button_is_held_from_its_press_to_its_release() {
+        let mut pointer = Pointer::new(BOUNDS);
+        assert!(!pointer.holds_button());
+        pointer.pressed(0.0, 0.0, PointerButton::Left, 1.0, Instant::now());
+        assert!(pointer.holds_button());
+        pointer.released(0.0, 0.0, PointerButton::Left, 1.0);
+        assert!(!pointer.holds_button());
+    }
+
+    #[test]
     fn a_cancel_lets_go_and_starts_the_click_count_over() {
         let mut pointer = Pointer::new(BOUNDS);
         let start = Instant::now();
         pointer.set_modifiers(Modifiers::SHIFT);
         pointer.pressed(0.0, 0.0, PointerButton::Left, 1.0, start);
-        assert_eq!(pointer.cancelled(1.0).modifiers, flag::SHIFT_DOWN);
+        pointer.cancel();
+        assert_eq!(pointer.event(1.0).modifiers, flag::SHIFT_DOWN);
         let again = start + Duration::from_millis(50);
         let (_, count) = pointer.pressed(0.0, 0.0, PointerButton::Left, 1.0, again);
         assert_eq!(count, 1);
@@ -456,6 +506,77 @@ mod tests {
             .wheel(WheelDelta::Pixels { x: 0.0, y: -120.0 }, 2.0)
             .expect("a turn");
         assert_eq!(units, (0, pixel_units(-60.0, false).0));
+    }
+
+    #[test]
+    fn pixels_scroll_precisely_and_lines_as_a_wheel() {
+        let mut pointer = Pointer::new(BOUNDS);
+        let mut modifiers = |delta| pointer.wheel(delta, 1.0).expect("a turn").0.modifiers;
+        assert_eq!(
+            modifiers(WheelDelta::Pixels { x: 0.0, y: -30.0 }),
+            flag::PRECISION_SCROLLING_DELTA
+        );
+        assert_eq!(modifiers(WheelDelta::Lines { x: 0.0, y: -1.0 }), 0);
+    }
+
+    #[test]
+    fn a_delta_is_finite_with_both_parts_numbers() {
+        assert!(WheelDelta::Lines { x: 0.0, y: -3.0 }.is_finite());
+        assert!(
+            !WheelDelta::Pixels {
+                x: f64::NAN,
+                y: 0.0
+            }
+            .is_finite()
+        );
+        assert!(
+            !WheelDelta::Lines {
+                x: 0.0,
+                y: f64::INFINITY
+            }
+            .is_finite()
+        );
+    }
+
+    #[test]
+    fn a_large_finite_turn_leaves_no_remainder_for_the_next_turn() {
+        let mut pointer = Pointer::new(BOUNDS);
+        let huge = pointer
+            .wheel(
+                WheelDelta::Pixels {
+                    x: 0.0,
+                    y: MAX_TURN - 10.0,
+                },
+                1.0,
+            )
+            .expect("a turn");
+        assert!(huge.1.1 > 0);
+        let next = pointer
+            .wheel(WheelDelta::Pixels { x: 0.0, y: 3.0 }, 1.0)
+            .expect("a normal turn");
+        assert_eq!(next.1, (0, pixel_units(3.0, false).0));
+    }
+
+    #[test]
+    fn a_turn_past_what_cef_takes_scrolls_once_and_carries_nothing() {
+        let mut pointer = Pointer::new(BOUNDS);
+        let mut turn = |delta| pointer.wheel(delta, 1.0).map(|(_, units)| units);
+        let (_, huge) = turn(WheelDelta::Pixels { x: 0.0, y: 1e300 }).expect("a turn");
+        assert!(huge > 0);
+        assert_eq!(
+            turn(WheelDelta::Pixels { x: 0.0, y: 3.0 }),
+            Some((0, pixel_units(3.0, false).0))
+        );
+        let (_, notches) = turn(WheelDelta::Lines {
+            x: 0.0,
+            y: -f64::MAX,
+        })
+        .expect("a turn");
+        assert!(notches < 0);
+        assert_eq!(
+            turn(WheelDelta::Pixels { x: 0.0, y: -3.0 }),
+            Some((0, pixel_units(-3.0, false).0))
+        );
     }
 
     #[test]

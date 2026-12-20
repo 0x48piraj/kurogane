@@ -1,10 +1,10 @@
 //! Hands a web link to the system's default browser.
 //!
-//! Only `http` and `https` URLs go, at most 2048 characters long. Every
-//! character a command line could misread is percent-encoded, as Chromium
-//! does for the URLs it passes to the system. The system substitutes the URL
-//! into the browser's registered command line, where a quote or a space
-//! could add arguments. Opening is fire-and-forget. A failure is only
+//! Only `http` and `https` URLs of at most 2048 characters go. Every
+//! character a command line could misread is percent-encoded the way
+//! Chromium encodes the URLs it passes to the system. The system substitutes
+//! the URL into the browser's registered command line. A quote or a space
+//! there could add arguments. Opening is fire-and-forget. A failure is only
 //! logged; the page that asked has already been answered.
 
 use percent_encoding::{AsciiSet, CONTROLS, utf8_percent_encode};
@@ -25,8 +25,8 @@ mod windows;
 #[cfg(target_os = "windows")]
 use windows as platform;
 
-/// Longest URL handed over. It is Windows' INTERNET_MAX_URL_LENGTH, which
-/// Chromium applies on every platform.
+/// Longest URL handed over. It is Windows' INTERNET_MAX_URL_LENGTH; Chromium
+/// applies it on every platform.
 const MAX_URL_LENGTH: usize = 2048;
 
 /// Printable ASCII a URL may not carry unescaped to the system; non-ASCII
@@ -43,7 +43,7 @@ const UNSAFE: &AsciiSet = &CONTROLS
     .add(b'|')
     .add(b'}');
 
-/// Whether `url` is a link the system browser may be given.
+/// Returns whether `url` is a link the system browser may be given.
 pub(crate) fn is_web_link(url: &str) -> bool {
     web_link(url).is_some()
 }
@@ -59,7 +59,7 @@ pub(crate) fn open(url: &str) {
     }
 }
 
-/// `url` as the system receives it, if it is a web link.
+/// Returns `url` as the system receives it when it is a web link.
 fn web_link(url: &str) -> Option<String> {
     let parsed = url::Url::parse(url).ok()?;
     if !matches!(parsed.scheme(), "http" | "https") {

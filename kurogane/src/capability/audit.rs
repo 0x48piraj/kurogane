@@ -55,7 +55,7 @@ fn notes_for(origin: &str) -> (tempfile::TempDir, PathBuf, Filesystem) {
     (tmp, notes, builder.build().unwrap())
 }
 
-/// Rule 1
+/// Rule 1.
 
 #[test]
 fn acl_permission_never_implies_native_access() {
@@ -75,7 +75,7 @@ fn acl_permission_never_implies_native_access() {
 #[test]
 fn acl_rejection_never_revokes_a_grant() {
     let granted = Origin::parse("app://notes").unwrap();
-    // The granted origin is the application's own, refused under deny_unlisted
+    // The granted origin is the application's own; deny_unlisted refuses it
     let mut acl = CommandAcl::new(granted.clone());
     acl.deny_unlisted();
     assert!(!acl.allows("ping", &granted));
@@ -84,7 +84,7 @@ fn acl_rejection_never_revokes_a_grant() {
     assert!(fs.authorize(&granted).is_some());
 }
 
-/// Rule 2
+/// Rule 2.
 
 #[test]
 fn equal_grants_under_different_origins_behave_identically() {
@@ -111,7 +111,7 @@ fn equal_grants_under_different_origins_behave_identically() {
     }
 }
 
-/// Rule 3
+/// Rule 3.
 
 #[test]
 fn denials_are_class_level_and_never_echo_the_request() {

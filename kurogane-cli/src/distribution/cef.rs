@@ -2,7 +2,7 @@
 //!
 //! A CEF installation also holds what builds against CEF use and the record
 //! of the archive it came from. A bundle carries the runtime and CEF's
-//! licence and credits.
+//! license and credits.
 
 use super::bootstrap::Bootstrap;
 
@@ -58,7 +58,7 @@ mod tests {
         crate::distribution::test_fixtures::tmp_dir()
     }
 
-    /// Copies `dist` to `dest` as a bundle does, runtime files only.
+    /// Copies the runtime files of `dist` to `dest` as a bundle does.
     fn copy_runtime(dist: &Path, dest: &Path) {
         crate::distribution::files::copy_dir_filtered(dist, dest, &is_runtime_artifact).unwrap();
     }

@@ -3,20 +3,20 @@
 // Generated from the W3C UI Events code and key value lists, keyboard-types
 // 0.8.3 and Chromium's dom_code_data.inc, dom_key_data.inc,
 // dom_us_layout_data.h, keyboard_code_conversion.cc and
-// keyboard_code_conversion_mac.mm at CEF 156's branch, with AppKit's and
-// HIToolbox's key character constants.
-// The native codes and virtual keys derive from Chromium, Copyright The
-// Chromium Authors, under a BSD-style license.
+// keyboard_code_conversion_mac.mm at CEF 156's branch. It also draws on
+// AppKit's and HIToolbox's key character constants. The native codes and
+// virtual keys derive from Chromium (Copyright The Chromium Authors) under a
+// BSD-style license
 
 use std::fmt;
 
 /// What a key means in the keyboard's layout. A key that types text is a
-/// `Character`, any other a named W3C `KeyboardEvent.key` value
+/// `Character`. Any other is a named W3C `KeyboardEvent.key` value
 /// (<https://w3c.github.io/uievents-key/>).
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 #[non_exhaustive]
 pub enum LogicalKey {
-    /// Text the key types in the layout, one character or a short string.
+    /// Text the key types in the layout (one character or a short string).
     Character(String),
     AVRInput,
     AVRPower,
@@ -336,8 +336,8 @@ pub enum LogicalKey {
 }
 
 impl LogicalKey {
-    /// Returns the W3C `KeyboardEvent.key` value, the text of a character
-    /// key or the name of any other.
+    /// Returns the key as its W3C `KeyboardEvent.key` value (the text of a
+    /// character key or the name of any other).
     pub fn as_str(&self) -> &str {
         match self {
             Self::Character(text) => text,
@@ -659,8 +659,8 @@ impl LogicalKey {
         }
     }
 
-    /// Returns the key of W3C value `value`. A name is its named key, other
-    /// text a character key and an empty value `Unidentified`.
+    /// Returns the key of W3C value `value`. A name gives its named key. An
+    /// empty value gives `Unidentified`. Other text gives a character key.
     pub fn from_w3c(value: &str) -> Self {
         match value {
             "" => Self::Unidentified,
@@ -983,8 +983,8 @@ impl LogicalKey {
         }
     }
 
-    /// Returns the named key of Windows virtual key `virtual_key`, None for a
-    /// character key or one Chromium names no key for.
+    /// Returns the named key of Windows virtual key `virtual_key` (None for a
+    /// character key or one Chromium names no key for).
     pub(crate) fn from_virtual_key(virtual_key: u32) -> Option<Self> {
         Some(match virtual_key {
             0x08 => Self::Backspace,
@@ -1098,8 +1098,8 @@ impl LogicalKey {
         })
     }
 
-    /// Returns the Windows virtual key of a named key as Chromium maps it,
-    /// None for a character key or a named key without one.
+    /// Returns the Windows virtual key of a named key as Chromium maps it
+    /// (None for a character key or a named key without one).
     pub(crate) fn virtual_key(&self) -> Option<u32> {
         Some(match self {
             Self::Accept => 0x1e,
@@ -1216,9 +1216,9 @@ impl fmt::Display for LogicalKey {
     }
 }
 
-/// Returns the characters of Windows virtual key `virtual_key` in the US
-/// layout, unshifted and shifted, as Chromium maps them; None for a key
-/// that types none.
+/// Returns the unshifted and shifted characters of Windows virtual key
+/// `virtual_key` in the US layout as Chromium maps them (None for a key that
+/// types none).
 pub(crate) fn us_characters(virtual_key: u32) -> Option<[char; 2]> {
     Some(match virtual_key {
         0x20 => [' ', ' '],
@@ -1290,8 +1290,8 @@ pub(crate) fn us_characters(virtual_key: u32) -> Option<[char; 2]> {
 }
 
 /// Returns the character a Mac key of Windows virtual key `virtual_key`
-/// types without modifiers, a function key's for a named key, as Chromium
-/// maps it; None for a key that types none.
+/// types without modifiers as Chromium maps it. A named key gives its
+/// function key's character; a key that types none gives None.
 #[cfg(target_os = "macos")]
 pub(crate) fn mac_character(virtual_key: u32) -> Option<u16> {
     Some(match virtual_key {

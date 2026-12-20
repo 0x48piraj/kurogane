@@ -2,17 +2,17 @@
 //!
 //! Path resolution is performed by NT relative to the root or parent handle.
 //! Validated path components contain no `..`. `OBJ_DONT_REPARSE` prevents
-//! traversal through symlinks, junctions and mount points, the final component
-//! included.
+//! traversal through symlinks, junctions and mount points (the final
+//! component included).
 //!
-//! `OBJ_CASE_INSENSITIVE` preserves Win32 name semantics. Object locations
-//! come from `GetFinalPathNameByHandleW`, providing the long, on-disk path
-//! used by the authorization layer to catch aliases such as 8.3 names.
+//! `OBJ_CASE_INSENSITIVE` matches names as Win32 does. Object locations come
+//! from `GetFinalPathNameByHandleW`. It provides the long on-disk path the
+//! authorization layer uses to catch aliases such as 8.3 names.
 //!
 //! Removals and renames operate on the verified entry handle. The object that
-//! was authorized is the object that is modified. Data reparse points
-//! handled by the filesystem filter stack, such as WOF compression, dedup
-//! and cloud placeholders, are not treated as reparse-point traversal.
+//! was authorized is the object that is modified. Data reparse points the
+//! filesystem filter stack handles (WOF compression, dedup and cloud
+//! placeholders for example) are not treated as reparse-point traversal.
 //!
 //! Every `unsafe` block is limited to an FFI call or buffer view and
 //! documents the validity of its pointers.
@@ -63,10 +63,11 @@ const DIR_ACCESS: FILE_ACCESS_RIGHTS =
     FILE_LIST_DIRECTORY | FILE_TRAVERSE | FILE_READ_ATTRIBUTES | SYNCHRONIZE;
 const ENTRY_ACCESS: FILE_ACCESS_RIGHTS = DELETE | FILE_READ_ATTRIBUTES | SYNCHRONIZE;
 
-/// Reparse tags with this bit redirect name resolution (symlinks, junctions).
+/// Bit of reparse tags that redirect name resolution (symlinks and
+/// junctions).
 const TAG_NAME_SURROGATE: u32 = 0x2000_0000;
 
-/// Entry held for removal or renaming, as a handle opened with `DELETE`.
+/// Entry held for removal or renaming as a handle opened with `DELETE`.
 pub(crate) struct Entry {
     handle: File,
 }
@@ -103,12 +104,13 @@ pub(super) fn location(file: &File) -> io::Result<PathBuf> {
         if len < buf.len() {
             return Ok(PathBuf::from(OsString::from_wide(&buf[..len])));
         }
-        // Too small; `len` is the size needed, terminator included
+        // Too small; `len` is the size needed including the terminator
         buf.resize(len, 0);
     }
 }
 
-/// NTFS names a handle by the link it was opened through.
+/// Returns the location of `object`. NTFS names a handle by the link it was
+/// opened through.
 pub(super) fn object_location(
     _root: &File,
     _rel: &RelPath,
@@ -164,7 +166,7 @@ pub(super) fn open_dir(root: &File, rel: &RelPath) -> Result<File, FsError> {
 }
 
 pub(super) fn entries(dir: &File) -> io::Result<Vec<DirEntry>> {
-    // u64 storage keeps the records 8-byte aligned, as the API requires
+    // u64 storage keeps the records 8-byte aligned as the API requires
     let mut storage = vec![0u64; 8 * 1024];
     let byte_len = storage.len() * size_of::<u64>();
     let capacity = u32::try_from(byte_len).expect("a 64 KiB buffer fits in u32");
@@ -197,7 +199,7 @@ pub(super) fn create_file(dir: &File, leaf: &Name, mode: Create) -> Result<File,
         Create::Existing => FILE_OPEN,
     };
     // READ_ATTRIBUTES lets the authorization layer measure the object
-    // (link count, kind) before the first byte changes
+    // (link count and kind) before the first byte changes
     nt_open(
         dir,
         &wide_name(leaf),
@@ -240,7 +242,7 @@ pub(super) fn remove(_dir: &File, entry: Entry, _kind: EntryKind) -> Result<(), 
     // SAFETY: `posix` is the structure `FileDispositionInfoEx` expects
     match unsafe { set_info(&entry.handle, FileDispositionInfoEx, &posix) } {
         Err(err) if unsupported_class(&err) => {
-            // FAT and older NTFS: classic delete-on-close
+            // FAT and older NTFS take a classic delete-on-close
             let classic = FILE_DISPOSITION_INFO { DeleteFile: true };
             // SAFETY: `classic` is the structure `FileDispositionInfo` expects
             unsafe { set_info(&entry.handle, FileDispositionInfo, &classic) }?;
@@ -253,21 +255,21 @@ pub(super) fn remove(_dir: &File, entry: Entry, _kind: EntryKind) -> Result<(), 
 pub(super) fn rename(_dir: &File, entry: Entry, to: &File, leaf: &Name) -> Result<(), FsError> {
     let name = wide_name(leaf);
     // Win32's SetFileInformationByHandle turns a rename target into an
-    // absolute DOS path, so it cannot rename relative to `RootDirectory`; the
-    // NT call it wraps can
+    // absolute DOS path and cannot rename relative to `RootDirectory`; the NT
+    // call it wraps can
     let header = offset_of!(FILE_RENAME_INFORMATION, FileName);
     let total = size_of::<FILE_RENAME_INFORMATION>() + size_of_val(name.as_slice());
     let name_bytes = u32::try_from(size_of_val(name.as_slice()))
         .map_err(|_| FsError::InvalidPath("path is too long"))?;
     let info_len = u32::try_from(total).map_err(|_| FsError::InvalidPath("path is too long"))?;
 
-    // u64 storage keeps the header 8-byte aligned; it is zeroed, so the name
-    // is followed by a NUL
+    // u64 storage keeps the header 8-byte aligned; zeroed storage leaves a NUL
+    // after the name
     let mut storage = vec![0u64; total.div_ceil(size_of::<u64>())];
     let info = storage.as_mut_ptr().cast::<FILE_RENAME_INFORMATION>();
     let write = |flags: u32| {
         // SAFETY: `storage` is aligned for `FILE_RENAME_INFORMATION` and at least
-        // `total` bytes long: the header plus the name written after it
+        // `total` bytes long (the header plus the name written after it)
         unsafe {
             (&raw mut (*info).Anonymous.Flags).write(flags);
             (&raw mut (*info).RootDirectory).write(raw(to));
@@ -292,8 +294,8 @@ pub(super) fn rename(_dir: &File, entry: Entry, to: &File, leaf: &Name) -> Resul
         status,
         STATUS_INVALID_PARAMETER | STATUS_NOT_SUPPORTED | STATUS_INVALID_INFO_CLASS
     ) {
-        // Before Windows 10 1709, or off NTFS: plain rename. The first byte
-        // of `Flags` reads as `ReplaceIfExists`
+        // Windows before 10 1709 and volumes other than NTFS take a plain
+        // rename. The first byte of `Flags` reads as `ReplaceIfExists`
         write(1);
         // SAFETY: as above
         status = unsafe { set_rename(&entry.handle, info.cast(), info_len, FileRenameInformation) };
@@ -373,7 +375,7 @@ fn nt_open(
     if status < 0 {
         return Err(nt_error(status));
     }
-    // SAFETY: NtCreateFile succeeded, so `handle` is a new handle we own
+    // SAFETY: a successful NtCreateFile left a new handle we own in `handle`
     Ok(File::from(unsafe { OwnedHandle::from_raw_handle(handle) }))
 }
 
@@ -381,7 +383,8 @@ fn nt_error(status: NTSTATUS) -> FsError {
     if status == STATUS_REPARSE_POINT_ENCOUNTERED {
         return FsError::PathDenied(Denial::ObjectLocation);
     }
-    // SAFETY: a pure status-code translation with no pointers
+    // SAFETY: RtlNtStatusToDosError takes only a status code and reads no
+    // memory
     let code = unsafe { RtlNtStatusToDosError(status) };
     FsError::Io(io::Error::from_raw_os_error(code as i32))
 }
@@ -391,7 +394,7 @@ fn nt_error(status: NTSTATUS) -> FsError {
 /// `T` must be the structure `class` expects.
 unsafe fn set_info<T>(file: &File, class: FILE_INFO_BY_HANDLE_CLASS, info: &T) -> io::Result<()> {
     let len = u32::try_from(size_of::<T>()).expect("information classes are small");
-    // SAFETY: `info` is a live, initialized `T`; the caller guarantees it is
+    // SAFETY: `info` is a live initialized `T`; the caller guarantees it is
     // the layout `class` expects
     unsafe { set_info_raw(file, class, ptr::from_ref(info).cast(), len) }
 }
@@ -414,7 +417,8 @@ unsafe fn set_info_raw(
     }
 }
 
-/// The `Ex` information classes need Windows 10 1709+ and NTFS.
+/// Returns whether `err` marks an unsupported information class. The `Ex`
+/// information classes need Windows 10 1709+ and NTFS.
 fn unsupported_class(err: &io::Error) -> bool {
     matches!(err.raw_os_error(), Some(code) if code == ERROR_INVALID_PARAMETER as i32 || code == ERROR_NOT_SUPPORTED as i32)
 }
@@ -439,7 +443,7 @@ fn wide_path(rel: &RelPath) -> Vec<u16> {
 }
 
 /// Appends the entries of one `FILE_ID_BOTH_DIR_INFO` batch. Links (name
-/// surrogate reparse points) and `.`/`..` are skipped.
+/// surrogate reparse points), `.` and `..` are skipped.
 fn parse_records(bytes: &[u8], entries: &mut Vec<DirEntry>) -> io::Result<()> {
     let field = |record: &[u8], offset: usize| -> io::Result<u32> {
         record
@@ -455,7 +459,7 @@ fn parse_records(bytes: &[u8], entries: &mut Vec<DirEntry>) -> io::Result<()> {
         let next = field(record, offset_of!(FILE_ID_BOTH_DIR_INFO, NextEntryOffset))? as usize;
         let attributes = field(record, offset_of!(FILE_ID_BOTH_DIR_INFO, FileAttributes))?;
         let name_len = field(record, offset_of!(FILE_ID_BOTH_DIR_INFO, FileNameLength))? as usize;
-        // For reparse points, EaSize holds the reparse tag
+        // EaSize holds the reparse tag of a reparse point
         let tag = field(record, offset_of!(FILE_ID_BOTH_DIR_INFO, EaSize))?;
         let start = offset_of!(FILE_ID_BOTH_DIR_INFO, FileName);
         let name_bytes = record

@@ -36,7 +36,8 @@ wrap_browser_process_handler! {
         fn on_context_initialized(&self) {
             debug!("on_context_initialized called");
 
-            // Kurogane's preferences and the application's, before any window
+            // Apply Kurogane's preferences and the application's before any
+            // window
             crate::chromium_defaults::apply_preferences(&self.spec.chromium_prefs);
 
             // Dispatch to lifecycle delegates first
@@ -44,12 +45,12 @@ wrap_browser_process_handler! {
                 delegate.on_context_initialized();
             }
 
-            // Embedded browsers load app:// and custom schemes too, so this
-            // runs before the embedded return below
+            // Embedded browsers load app:// and custom schemes too; this runs
+            // before the embedded return below
             register_scheme_handlers(&self.spec);
 
-            // Embedded mode delegates window creation to the host application which embeds CEF as a child
-            // Skip browser/window creation in on_context_initialized; only register scheme handlers
+            // Embedded mode leaves window creation to the host application that
+            // embeds CEF as a child; it opens no browser or window here
             if matches!(self.spec.mode, RuntimeMode::Embedded) {
                 debug!("Embedded mode; skipping window creation");
                 return;
@@ -79,8 +80,9 @@ wrap_browser_process_handler! {
             command_line: &mut CommandLine,
             current_directory: Option<&CefString>,
         ) -> i32 {
-            // Chromium brings existing windows to the front before delivering the launch.
-            // Keep their current set so windows opened by the handler can be distinguished.
+            // Chromium brings existing windows to the front before delivering the
+            // launch; their current set tells them apart from windows the handler
+            // opens
             let windows = self.app.registry().windows.all();
 
             for window in windows {
@@ -113,7 +115,7 @@ wrap_browser_process_handler! {
 }
 
 impl KuroganeBrowserProcessHandler {
-    /// Creates the browser process handler.
+    /// Browser process handler of the application.
     ///
     /// CEF requests the handler from multiple threads. Keep one handler and
     /// its state for the lifetime of the process.
@@ -137,7 +139,7 @@ fn register_scheme_handlers(spec: &RuntimeSpec) {
     };
 
     // Register `app://` only when serving local assets; URL mode (App::url) has
-    // no asset root or scheme handler.
+    // no asset root or scheme handler
     if let Some(root) = &spec.asset_root {
         debug!("Registering scheme handler factory for app://");
         let mut factory = crate::scheme::AppSchemeHandlerFactory::new(root.clone());

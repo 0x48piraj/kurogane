@@ -1,7 +1,7 @@
-//! High level application bootstrap API.
+//! High-level application bootstrap API.
 //!
-//! This is the public developer entrypoint built on top of Runtime.
-//! This helps in the abstraction of asset resolution, environment overrides and command registration.
+//! Public entry point on top of the runtime. It abstracts asset resolution,
+//! environment overrides and command registration.
 
 use std::borrow::Cow;
 use std::path::{Path, PathBuf};
@@ -67,8 +67,9 @@ impl PumpRequest {
 
 /// Callback type for pump scheduling.
 ///
-/// CEF calls this whenever it wants AppInstance::pump to be called.
-/// The integrator decides how to honour the request via a winit proxy, a glib timeout, a Tokio task, or anything else.
+/// CEF calls this whenever it wants AppInstance::pump to be called. The
+/// integrator decides how to honor the request through a winit proxy, a glib
+/// timeout, a Tokio task or anything else.
 pub type PumpScheduler = Arc<dyn Fn(PumpRequest) + Send + Sync>;
 
 /// A launch of the application while another instance is already running.
@@ -85,7 +86,7 @@ pub struct SecondInstance {
 }
 
 impl SecondInstance {
-    /// Copies out the launch CEF handed over.
+    /// Owned copy of the launch CEF handed over.
     pub(crate) fn from_launch(command_line: &CommandLine, working_dir: Option<&CefString>) -> Self {
         let mut args = CefStringList::new();
         command_line.arguments(&mut args);
@@ -103,9 +104,9 @@ impl SecondInstance {
         }
     }
 
-    /// Returns the launch arguments that are not switches.
+    /// Launch arguments that are not switches.
     ///
-    /// The arguments contain the files or links named by the launch, in order.
+    /// The arguments contain the files or links named by the launch in order.
     /// The program name is not included.
     pub fn args(&self) -> &[String] {
         &self.args
@@ -116,15 +117,15 @@ impl SecondInstance {
     /// Returns an empty string when the switch has no value and `None` when the
     /// switch was not present.
     pub fn switch(&self, name: &str) -> Option<&str> {
-        // Chromium lowercases switch names on Windows, lookups included
+        // Chromium lowercases switch names on Windows; lookups do the same
         #[cfg(target_os = "windows")]
         let name = &name.to_ascii_lowercase();
 
         self.switches.get(name).map(String::as_str)
     }
 
-    /// The directory the launch was started in, which the relative paths
-    /// among its arguments are relative to.
+    /// Directory the launch was started in. Relative paths among its
+    /// arguments are relative to it.
     pub fn working_dir(&self) -> Option<&Path> {
         self.working_dir.as_deref()
     }
@@ -134,60 +135,61 @@ impl SecondInstance {
 /// its handle to each call.
 pub(crate) type SecondInstanceHandler = Arc<dyn Fn(&SecondInstance, &AppHandle) + Send + Sync>;
 
-/// Describes where the frontend comes from
+/// Where the frontend comes from.
 pub(crate) enum Source {
     Url(String),
     Path(PathBuf),
 }
 
-/// Customizes browser-process startup behavior.
+/// Delegate that customizes browser-process startup behavior.
 ///
 /// Register via App::delegate to customize browser-process startup
 /// without replacing Kurogane's built-in runtime.
 ///
 /// Delegates are invoked in registration order.
 pub trait ClientAppBrowserDelegate: Send + Sync {
-    /// Invoked before Chromium processes command-line arguments.
+    /// Called before Chromium processes command-line arguments.
     ///
     /// Prefer App::chromium_flag for simple flag configuration.
     /// This hook exists as a lower-level escape hatch.
     fn on_before_command_line_processing(&self, _command_line: &mut CommandLine) {}
 
-    /// Invoked after the browser process has initialized its request context.
+    /// Called after the browser process has initialized its request context.
     ///
-    /// At this point global browser-process initialization has completed and browser creation may begin.
+    /// Global browser-process initialization has completed at this point and
+    /// browser creation may begin.
     fn on_context_initialized(&self) {}
 }
 
-/// Customizes render-process behavior.
+/// Delegate that customizes render-process behavior.
 ///
 /// Register via App::renderer_delegate to observe or extend renderer-side lifecycle events.
 ///
-/// Delegates are invoked in registration order. Depending on the callback,
-/// Kurogane may perform built-in renderer processing before or after
-/// delegate dispatch. Delegate implementations should not rely on a
-/// specific ordering unless documented for a particular callback.
+/// Delegates are invoked in registration order. Kurogane may perform
+/// built-in renderer processing before or after delegate dispatch depending
+/// on the callback. Delegate implementations should not rely on a specific
+/// ordering unless documented for a particular callback.
 pub trait ClientAppRendererDelegate: Send + Sync {
-    /// Invoked once after WebKit initialization.
+    /// Called once after WebKit initialization.
     ///
     /// Typically used to register V8 extensions and renderer-global state.
     fn on_web_kit_initialized(&self) {}
 
-    /// Invoked when a renderer-side browser instance is created.
+    /// Called when a renderer-side browser instance is created.
     fn on_browser_created(&self, _browser: &Browser, _extra_info: Option<&DictionaryValue>) {}
 
-    /// Invoked before a renderer-side browser instance is destroyed.
+    /// Called before a renderer-side browser instance is destroyed.
     fn on_browser_destroyed(&self, _browser: &Browser) {}
 
-    /// Invoked when a JavaScript execution context is created.
+    /// Called when a JavaScript execution context is created.
     ///
     /// Kurogane's built-in IPC bridge has already been installed when this callback is dispatched.
     fn on_context_created(&self, _browser: &Browser, _frame: &Frame, _context: &V8Context) {}
 
-    /// Invoked when a JavaScript execution context is released.
+    /// Called when a JavaScript execution context is released.
     fn on_context_released(&self, _browser: &Browser, _frame: &Frame, _context: &V8Context) {}
 
-    /// Invoked when an uncaught JavaScript exception occurs.
+    /// Called when an uncaught JavaScript exception occurs.
     fn on_uncaught_exception(
         &self,
         _browser: &Browser,
@@ -198,7 +200,7 @@ pub trait ClientAppRendererDelegate: Send + Sync {
     ) {
     }
 
-    /// Invoked when the focused DOM node changes. `frame` and `node` are none
+    /// Called when the focused DOM node changes. `frame` and `node` are none
     /// when the focus leaves the page's nodes.
     fn on_focused_node_changed(
         &self,
@@ -208,7 +210,7 @@ pub trait ClientAppRendererDelegate: Send + Sync {
     ) {
     }
 
-    /// Invoked when a process message is received from another CEF process.
+    /// Called when a process message is received from another CEF process.
     /// Kurogane's own IPC messages never reach it.
     ///
     /// A non-zero return marks the message as handled and keeps it from
@@ -225,7 +227,8 @@ pub trait ClientAppRendererDelegate: Send + Sync {
 
     /// Supplies a renderer-side load handler.
     ///
-    /// Delegates are consulted in registration order. The first delegate returning Some(LoadHandler) wins.
+    /// Delegates are consulted in registration order. The first delegate
+    /// returning Some(LoadHandler) wins.
     fn load_handler(&self) -> Option<LoadHandler> {
         None
     }
@@ -237,13 +240,13 @@ pub trait ClientAppRendererDelegate: Send + Sync {
 ///
 /// # Processes
 ///
-/// Chromium's helper processes (renderer, GPU, utility) run this same binary
-/// again, with a `--type=` argument. In a helper the call that starts the
-/// runtime ([`App::run`], [`App::run_or_exit`], [`App::start`],
+/// Chromium's helper processes (renderer, GPU and utility) run this same
+/// binary again with a `--type=` argument. In a helper the call that starts
+/// the runtime ([`App::run`], [`App::run_or_exit`], [`App::start`],
 /// [`App::build`] or [`App::start_embedded`]) becomes the helper and never
-/// returns. Code before it runs once per process. Keep side effects
-/// (files, output, sockets, spawned processes) out of that code. Guard them
-/// with [`is_browser_process`](crate::is_browser_process), or move them into
+/// returns. Code before it runs once per process. Keep side effects (files,
+/// output, sockets and spawned processes) out of that code. Guard them with
+/// [`is_browser_process`](crate::is_browser_process) or move them into
 /// [`ClientAppBrowserDelegate::on_context_initialized`] which only the
 /// browser process calls.
 pub struct App {
@@ -273,20 +276,20 @@ pub struct App {
     renderer_delegates: Vec<Arc<dyn ClientAppRendererDelegate>>,
     scheme_handlers: Vec<CustomScheme>,
 
-    /// Builder misuse, reported together by `build()` before anything starts.
+    /// Builder misuse `build()` reports together before anything starts.
     problems: Vec<ConfigError>,
 
-    /// A filesystem configuration its builder rejected, reported by `build()`.
+    /// Filesystem configuration its builder rejected; `build()` reports it.
     filesystem_error: Option<FsConfigError>,
 }
 
 impl App {
-    /// Create an app from a local directory (default entrypoint)
+    /// App serving a local directory (the default entry point).
     pub fn new(path: impl Into<PathBuf>) -> Self {
         Self::with_source(Source::Path(path.into()))
     }
 
-    /// Start from an explicit URL (escape hatch for power users)
+    /// App starting from a URL (an escape hatch for power users).
     pub fn url(url: impl Into<String>) -> Self {
         Self::with_source(Source::Url(url.into()))
     }
@@ -348,26 +351,27 @@ impl App {
         }
     }
 
-    /// Restricts the command or stream `name` to the given origins.
+    /// Restricts the command or stream `name` to `origins`.
     ///
-    /// An origin is `scheme://host[:port]`, as `location.origin` reports it
-    /// (`app://app` for the bundled frontend, or the development server's origin);
-    /// parse one with [`Origin::parse`]. Calls for the same name accumulate and
-    /// the list replaces the default below. Name the application's own origin
-    /// too if its pages call `name`.
+    /// An origin is `scheme://host[:port]` as `location.origin` reports it
+    /// (`app://app` for the bundled frontend or the development server's
+    /// origin). Parse one with [`Origin::parse`]. Calls for the same name
+    /// accumulate and the list replaces the default below. Name the
+    /// application's own origin too if its pages call `name`.
     ///
     /// A name without a rule is reachable from the application's own origin
-    /// only (`app://app` for [`App::new`], the start URL's origin for
-    /// [`App::url`]). A page of any other origin, whether it arrived in a popup,
-    /// an iframe or a window navigated away, reaches only the names a rule gives
-    /// it. An opaque document (`about:blank`, `data:`, a sandboxed frame)
-    /// reaches only names made public with [`App::permit_all`]. A refused
-    /// invocation is rejected with [`ErrorCode::Acl`](crate::ErrorCode::Acl); a
-    /// refused stream open fails the stream.
+    /// only (`app://app` for [`App::new`] and the start URL's origin for
+    /// [`App::url`]). A page of any other origin (whether it arrived in a
+    /// popup, an iframe or a window navigated away) reaches only the names a
+    /// rule gives it. An opaque document (`about:blank`, `data:` or a
+    /// sandboxed frame) reaches only names made public with
+    /// [`App::permit_all`]. A refused invocation is rejected with
+    /// [`ErrorCode::Acl`](crate::ErrorCode::Acl); a refused stream open fails
+    /// the stream.
     ///
     /// Naming a capability command such as `fs.read_file` (granted through
     /// [`Filesystem`](crate::capability::Filesystem)) or the opaque origin is
-    /// a configuration error, reported by [`App::build`].
+    /// a configuration error [`App::build`] reports.
     pub fn permit(
         mut self,
         name: impl Into<String>,
@@ -379,11 +383,11 @@ impl App {
         self
     }
 
-    /// Makes the command or stream `name` callable from any origin, the
-    /// opaque origin included.
+    /// Makes the command or stream `name` callable from any origin including
+    /// the opaque origin.
     ///
-    /// Naming a capability command is a configuration error, reported by
-    /// [`App::build`].
+    /// Naming a capability command is a configuration error [`App::build`]
+    /// reports.
     pub fn permit_all(mut self, name: impl Into<String>) -> Self {
         if let Err(problem) = self.acl.allow_all(name) {
             self.problems.push(problem);
@@ -391,14 +395,13 @@ impl App {
         self
     }
 
-    /// Restricts subscriptions to the event `name` to the given origins.
-    /// Calls for the same event accumulate. Without a rule, an event is
-    /// subscribable from the application's own origin only, as a command is
-    /// (see [`App::permit`]).
+    /// Restricts subscriptions to the event `name` to `origins`. Calls for the
+    /// same event accumulate. An event without a rule is subscribable from the
+    /// application's own origin only like a command (see [`App::permit`]).
     ///
     /// A refused subscription is removed and reported to the `onError` of
     /// `kurogane.on(name, callback, onError)` with code `-4`. Naming the
-    /// opaque origin is a configuration error, reported by [`App::build`].
+    /// opaque origin is a configuration error [`App::build`] reports.
     pub fn permit_event(
         mut self,
         name: impl Into<String>,
@@ -410,25 +413,25 @@ impl App {
         self
     }
 
-    /// Makes the event `name` subscribable from any origin, the opaque origin
-    /// included.
+    /// Makes the event `name` subscribable from any origin including the
+    /// opaque origin.
     pub fn permit_event_all(mut self, name: impl Into<String>) -> Self {
         self.acl.allow_event_all(name);
         self
     }
 
     /// Switches to deny-by-default. A name without a rule is refused to every
-    /// origin, the application's own included. Only commands, streams and
+    /// origin including the application's own. Only commands, streams and
     /// events with a configured rule ([`App::permit`], [`App::permit_all`],
-    /// [`App::permit_event`], [`App::permit_event_all`]) stay reachable, only
-    /// from their permitted origins. Capability commands stay authorized by
-    /// their grants.
+    /// [`App::permit_event`] or [`App::permit_event_all`]) stay reachable and
+    /// only from their permitted origins. Capability commands stay authorized
+    /// by their grants.
     pub fn deny_unlisted(mut self) -> Self {
         self.acl.deny_unlisted();
         self
     }
 
-    /// Installs the filesystem capability, the `fs.*` commands. Filesystem
+    /// Installs the filesystem capability (the `fs.*` commands). Filesystem
     /// grants for the invoking frame's origin authorize each call.
     ///
     /// Grants are the only authorization for these commands; the ACL never
@@ -437,10 +440,10 @@ impl App {
     /// Without this call there are no `fs.*` commands at all.
     ///
     /// A handler or ACL rule already using an `fs.*` name (including a second
-    /// call to this method) is a configuration error, reported by [`App::build`].
+    /// call to this method) is a configuration error [`App::build`] reports.
     ///
     /// Takes the builder rather than a built
-    /// [`Filesystem`](crate::capability::Filesystem), because the roots are
+    /// [`Filesystem`](crate::capability::Filesystem) because the roots are
     /// opened here in the browser process only. Helper processes run this
     /// same code but never serve `fs.*`. A directory handle a helper opened
     /// before entering Chromium's sandbox would stay usable inside it.
@@ -475,13 +478,13 @@ impl App {
         self
     }
 
-    /// Register a browser lifecycle delegate.
+    /// Registers a browser lifecycle delegate.
     pub fn delegate<D: ClientAppBrowserDelegate + 'static>(mut self, delegate: D) -> Self {
         self.delegates.push(Arc::new(delegate));
         self
     }
 
-    /// Register a render process lifecycle delegate.
+    /// Registers a render process lifecycle delegate.
     pub fn renderer_delegate<D: ClientAppRendererDelegate + 'static>(
         mut self,
         delegate: D,
@@ -490,17 +493,17 @@ impl App {
         self
     }
 
-    /// Register a handler for a custom URL scheme.
+    /// Registers `handler` for the custom URL scheme `name`.
     ///
-    /// The scheme becomes loadable by the frontend (e.g. for a scheme named
-    /// `data`, URLs `data://...`). The handler is invoked for every request on
-    /// the scheme regardless of host.
+    /// The scheme becomes loadable by the frontend (`data://...` URLs for a
+    /// scheme named `data` for example). The handler is invoked for every
+    /// request on the scheme regardless of host.
     ///
     /// The built-in `app` scheme (used to serve bundled assets) is reserved
     /// and cannot be overridden.
     ///
-    /// An invalid or reserved name, or one registered twice, is a
-    /// configuration error, reported by [`App::build`].
+    /// An invalid, reserved or twice-registered name is a configuration error
+    /// [`App::build`] reports.
     pub fn register_scheme<H: SchemeHandler + 'static>(
         mut self,
         name: impl Into<String>,
@@ -521,15 +524,14 @@ impl App {
         self
     }
 
-    /// Supply a scheduler callback for pump timing.
+    /// Supplies a scheduler callback for pump timing.
     ///
-    /// When CEF determines it needs work done, it will call this closure
-    /// with a PumpRequest indicating how urgently. The integrator is
-    /// responsible for calling AppInstance::pump accordingly;
-    /// [`PumpRequest::deadline`] gives the instant to pump at.
+    /// CEF calls this closure with a PumpRequest saying how urgently it needs
+    /// work done. The integrator is responsible for calling AppInstance::pump
+    /// accordingly; [`PumpRequest::deadline`] gives the instant to pump at.
     ///
     /// CEF may call the scheduler from any thread. It enables CEF's external
-    /// message pump, which returns after each pump. Use it with [`App::start`]
+    /// message pump returning after each pump. Use it with [`App::start`]
     /// and [`App::start_embedded`]; [`App::run`] does not accept one.
     pub fn scheduler<F>(mut self, f: F) -> Self
     where
@@ -547,13 +549,13 @@ impl App {
     ///
     /// Ignore it with _ when not needed.
     ///
-    /// A name that is already registered is a configuration error, reported
-    /// by [`App::build`].
+    /// A name that is already registered is a configuration error
+    /// [`App::build`] reports.
     ///
     /// # Threads
     ///
-    /// The closure runs on the UI thread, which also runs every window and
-    /// receives every message from the page. They all wait until it returns.
+    /// The closure runs on the UI thread. That thread also runs every window
+    /// and receives every message from the page. They all wait until it returns.
     /// CEF says not to block this thread. For slow work use
     /// [`App::async_command`] and resolve its responder from another thread.
     pub fn command<Req, Res, F>(mut self, name: impl Into<String>, f: F) -> Self
@@ -585,8 +587,8 @@ impl App {
     /// The closure receives the deserialized request, a typed responder to
     /// send the response later and the shared runtime handle.
     ///
-    /// A name that is already registered is a configuration error, reported
-    /// by [`App::build`].
+    /// A name that is already registered is a configuration error
+    /// [`App::build`] reports.
     ///
     /// # Threads
     ///
@@ -628,8 +630,8 @@ impl App {
     ///
     /// The closure receives the raw payload bytes and the shared runtime handle.
     ///
-    /// A name that is already registered is a configuration error, reported
-    /// by [`App::build`].
+    /// A name that is already registered is a configuration error
+    /// [`App::build`] reports.
     ///
     /// # Threads
     ///
@@ -652,8 +654,8 @@ impl App {
     /// The closure receives the payload bytes (owned), a BinaryResponder to
     /// send the response later and the shared runtime handle.
     ///
-    /// A name that is already registered is a configuration error, reported
-    /// by [`App::build`].
+    /// A name that is already registered is a configuration error
+    /// [`App::build`] reports.
     ///
     /// # Threads
     ///
@@ -682,8 +684,8 @@ impl App {
     /// its own. [`StreamHandler`](crate::StreamHandler) describes a stream's
     /// life; the handler accepts or refuses the open and then sends.
     ///
-    /// A name that is already registered is a configuration error, reported
-    /// by [`App::build`].
+    /// A name that is already registered is a configuration error
+    /// [`App::build`] reports.
     ///
     /// # Threads
     ///
@@ -701,12 +703,12 @@ impl App {
 
     /// Registers a stream handler whose factory receives &AppHandle.
     ///
-    /// Like [`App::stream`], but the factory receives a reference to the
-    /// shared runtime handle, useful for broadcasting events or querying
-    /// runtime state from within stream lifecycle callbacks.
+    /// Like [`App::stream`] but the factory receives a reference to the shared
+    /// runtime handle. The handle broadcasts events or queries runtime state
+    /// from within stream lifecycle callbacks.
     ///
-    /// A name that is already registered is a configuration error, reported
-    /// by [`App::build`].
+    /// A name that is already registered is a configuration error
+    /// [`App::build`] reports.
     ///
     /// # Threads
     ///
@@ -747,19 +749,19 @@ impl App {
         self
     }
 
-    /// Sets the class of every window Kurogane opens on Linux (WM_CLASS under
-    /// X11, the app_id under Wayland). The desktop and the window manager
+    /// Sets the Linux class of every window Kurogane opens (WM_CLASS under X11
+    /// and the app_id under Wayland). The desktop and the window manager
     /// tell an application's windows by it. A launcher's icon attaches to
     /// them when its desktop entry names the class (`StartupWMClass` under
     /// X11; under Wayland the entry's file name is the app_id). The
     /// compositor's rules for the application match it. `kurogane bundle`
     /// writes `[app].identifier` from `kurogane.toml` as the AppImage's
-    /// `StartupWMClass`, or the executable's name without one. Give this the
+    /// `StartupWMClass` (the executable's name without one). Give this the
     /// same identifier.
     ///
     /// It names the start window, [`AppInstance::create_window`]'s windows,
     /// popups and DevTools alike; not a browser embedded in the
-    /// application's own window, whose window is the application's. Without
+    /// application's own window (that window is the application's). Without
     /// it the class is the executable's file name. Other platforms have no
     /// window class and ignore it. An empty class or one with a control
     /// character is [`ConfigError::InvalidWindowClass`]. A later call
@@ -774,7 +776,7 @@ impl App {
         self
     }
 
-    /// Sets the icon of every window Kurogane opens, a PNG.
+    /// Sets the icon of every window Kurogane opens to the PNG `png`.
     ///
     /// On Windows it is the window's icon in its title bar, the taskbar and
     /// the window switcher; under X11 the icon the window manager shows.
@@ -792,8 +794,11 @@ impl App {
     ///
     /// ```no_run
     /// # use kurogane::App;
-    /// let icon = std::fs::read("icon.png").expect("the icon");
+    /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+    /// let icon = std::fs::read("icon.png")?;
     /// App::new("dist").window_icon(icon).run_or_exit();
+    /// # Ok(())
+    /// # }
     /// ```
     pub fn window_icon(mut self, png: impl Into<Cow<'static, [u8]>>) -> Self {
         self.window_identity.icon = Some(png.into());
@@ -805,34 +810,37 @@ impl App {
     /// Defaults to the executable's name. CEF runs one instance per profile.
     /// Launching the application while it runs brings the running instance to
     /// the front (see [`App::on_second_instance`]). Debug builds use a profile
-    /// of their own, named with a `-dev` suffix.
+    /// of their own with a `-dev` suffix.
     ///
     /// Profiles live in `kurogane/profiles` in the local data directory
-    /// (`~/.local/share` on Linux, `~/Library/Application Support` on macOS,
-    /// `%LOCALAPPDATA%` on Windows). [`App::profile_dir`] puts the profile
+    /// (Linux `~/.local/share`, macOS `~/Library/Application Support` and
+    /// Windows `%LOCALAPPDATA%`). [`App::profile_dir`] puts the profile
     /// somewhere else.
     pub fn profile_id(mut self, id: impl Into<String>) -> Self {
         self.profile_id = Some(id.into());
         self
     }
 
-    /// Keeps the application's profile in `dir`, an absolute path, instead
-    /// of Kurogane's place for it ([`App::profile_id`]).
+    /// Keeps the application's profile in the absolute path `dir` instead of
+    /// Kurogane's place for it ([`App::profile_id`]).
     ///
-    /// The directory is created when missing and used as given, in debug
-    /// builds too. A development run then shares it and hands its launch to
-    /// the application already running there (CEF runs one instance per
+    /// The directory is created when missing and used as given even in debug
+    /// builds. A development run then shares it and hands its launch to the
+    /// application already running there (CEF runs one instance per
     /// profile). A relative path is
-    /// [`ConfigError::InvalidProfileDir`](crate::ConfigError::InvalidProfileDir),
-    /// as is a directory given together with [`App::profile_id`], which
+    /// [`ConfigError::InvalidProfileDir`](crate::ConfigError::InvalidProfileDir).
+    /// So is a directory given together with [`App::profile_id`]; the id
     /// would then name nothing. A later call replaces an earlier one.
     ///
     /// ```no_run
     /// # use kurogane::App;
+    /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
     /// // A portable application keeps its profile next to its executable
-    /// let exe = std::env::current_exe().expect("the executable's path");
-    /// let profile = exe.parent().expect("a folder").join("profile");
+    /// let exe = std::env::current_exe()?;
+    /// let profile = exe.parent().ok_or("an executable without a folder")?.join("profile");
     /// App::new("dist").profile_dir(profile).run_or_exit();
+    /// # Ok(())
+    /// # }
     /// ```
     pub fn profile_dir(mut self, dir: impl Into<PathBuf>) -> Self {
         self.profile_dir = Some(dir.into());
@@ -844,12 +852,13 @@ impl App {
     /// CEF runs one instance per profile ([`App::profile_id`]). A launch that
     /// finds the application running hands it its arguments and exits with
     /// status 0. The running application's windows come to the front. `f`
-    /// then receives the launch, for example to open a file or a link it
-    /// names.
+    /// then receives the launch (for example to open a file or a link it
+    /// names).
     ///
     /// Runs on the UI thread. On macOS opening the application's bundle while
     /// it runs activates it without a second launch. There `f` runs only for
-    /// launches that start a process, such as running the executable directly.
+    /// launches that start a process (running the executable directly for
+    /// example).
     ///
     /// A later call replaces an earlier one.
     pub fn on_second_instance<F>(mut self, f: F) -> Self
@@ -864,7 +873,7 @@ impl App {
     /// `window.open`, a `target=_blank` link, a form that targets a new
     /// window and a link clicked with Ctrl (Cmd on macOS), the middle button
     /// or Shift all ask. An allowed modifier click opens in a new application
-    /// window, never in Chromium's tabbed browser window.
+    /// window and never in Chromium's tabbed browser window.
     ///
     /// Kurogane decides without a hook or when it answers
     /// [`NewWindowDecision::Default`]. A page of the application's own origin
@@ -873,13 +882,13 @@ impl App {
     /// refused. A website the application never chose stays out of its
     /// windows and a script alone never starts another program.
     ///
-    /// The hook can widen that, for example with [`NewWindowDecision::Allow`]
-    /// for a sign-in page that has to run inside the application. It narrows
+    /// The hook can widen that (for example with [`NewWindowDecision::Allow`]
+    /// for a sign-in page that has to run inside the application). It narrows
     /// it with [`NewWindowDecision::Deny`] or
     /// [`NewWindowDecision::OpenExternal`].
     /// [`NewWindowDecision::OpenExternal`] opens only an `http` or `https`
-    /// link the user clicked and refuses anything else. Compare origins, not
-    /// strings. `https://trusted.example.evil.net` starts with
+    /// link the user clicked and refuses anything else. Compare origins
+    /// rather than strings. `https://trusted.example.evil.net` starts with
     /// `https://trusted.example`.
     ///
     /// Runs on the UI thread before the window exists and must not block. A
@@ -888,7 +897,8 @@ impl App {
     ///
     /// ```no_run
     /// # use kurogane::{App, NewWindowDecision, Origin};
-    /// let sign_in = Origin::parse("https://accounts.example.com").unwrap();
+    /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+    /// let sign_in = Origin::parse("https://accounts.example.com")?;
     /// App::new("./dist")
     ///     .on_new_window(move |request, _| {
     ///         if request.origin() == &sign_in {
@@ -898,6 +908,8 @@ impl App {
     ///         }
     ///     })
     ///     .run_or_exit();
+    /// # Ok(())
+    /// # }
     /// ```
     pub fn on_new_window<F>(mut self, f: F) -> Self
     where
@@ -928,10 +940,10 @@ impl App {
     /// a page never reach the hook.
     ///
     /// [`NavigationDecision::Allow`] loads the page and lets its origin into
-    /// that window from then on, for example a sign-in provider the page
-    /// sends the user to. [`NavigationDecision::Deny`] and
+    /// that window from then on (for example a sign-in provider the page
+    /// sends the user to). [`NavigationDecision::Deny`] and
     /// [`NavigationDecision::OpenExternal`] narrow Kurogane's answer.
-    /// Compare origins, not strings.
+    /// Compare origins rather than strings.
     ///
     /// Runs on the UI thread before the navigation starts and must not
     /// block. A hook that panics refuses the navigation. A later call
@@ -939,7 +951,8 @@ impl App {
     ///
     /// ```no_run
     /// # use kurogane::{App, NavigationDecision, Origin};
-    /// let sign_in = Origin::parse("https://accounts.example.com").unwrap();
+    /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+    /// let sign_in = Origin::parse("https://accounts.example.com")?;
     /// App::url("https://app.example.com")
     ///     .on_navigation(move |navigation, _| {
     ///         if navigation.origin() == &sign_in {
@@ -949,6 +962,8 @@ impl App {
     ///         }
     ///     })
     ///     .run_or_exit();
+    /// # Ok(())
+    /// # }
     /// ```
     pub fn on_navigation<F>(mut self, f: F) -> Self
     where
@@ -964,15 +979,15 @@ impl App {
     /// The hook is asked about each key press and its repeats while held. It
     /// is never asked about a release or the character a key types.
     /// [`KeyDecision::Default`] lets the key go on in Kurogane's order on
-    /// every OS. The shortcuts that close the window and quit (Ctrl+W, Cmd+Q
-    /// on macOS) take it before the page sees it. Every other shortcut runs
-    /// only after the page and only if the page does not prevent the key's
-    /// default. [`KeyDecision::Consume`] takes the key from everyone else.
-    /// No shortcut runs (Ctrl+W does not close the window, Ctrl+R does not
-    /// reload) and the page sees neither the key, its character nor its
-    /// release. [`KeyDecision::PageFirst`] gives the page the key first even
-    /// for closing and quitting. Those then run only if the page lets the
-    /// key through. It is for shortcuts and lets the page keep one from
+    /// every OS. The shortcuts that close the window and quit (Ctrl+W and
+    /// Cmd+Q on macOS) take it before the page sees it. Every other shortcut
+    /// runs only after the page and only if the page does not prevent the
+    /// key's default. [`KeyDecision::Consume`] takes the key from everyone
+    /// else. No shortcut runs (Ctrl+W does not close the window and Ctrl+R
+    /// does not reload) and the page sees neither the key, its character nor
+    /// its release. [`KeyDecision::PageFirst`] gives the page the key first
+    /// even for closing and quitting. Those then run only if the page lets
+    /// the key through. It is for shortcuts and lets the page keep one from
     /// running (see its documentation).
     /// [`KeyPress::command`](crate::KeyPress::command) names the command a
     /// shortcut runs by whatever keys the OS gives it. Compare other keys
@@ -989,7 +1004,7 @@ impl App {
     /// # use kurogane::{App, ChromeCommand, KeyDecision};
     /// App::new("./dist")
     ///     .on_key(|key, _| {
-    ///         // Ctrl+W, Cmd+W on macOS, does not close the window
+    ///         // Ctrl+W (Cmd+W on macOS) does not close the window
     ///         if key.command() == Some(ChromeCommand::Close) {
     ///             KeyDecision::Consume
     ///         } else {
@@ -1008,12 +1023,12 @@ impl App {
 
     /// Decides whether one of Chromium's commands runs. The hook hears the
     /// page-local commands Kurogane lets run from a key shortcut or the
-    /// context menu (reload, find, print, zoom, editing, closing the window,
+    /// context menu (reload, find, print, zoom, editing, closing the window and
     /// DevTools).
     ///
     /// Kurogane refuses every other command first (Chromium's browser UI such
     /// as new windows, new tabs, history and bookmarks). The hook is never
-    /// asked about those. It can refuse a command, never allow one.
+    /// asked about those. It can refuse a command but never allow one.
     /// [`ChromeCommand`](crate::ChromeCommand) folds Chromium's commands by
     /// what the user asked for. Refusing
     /// [`ChromeCommand::DevTools`](crate::ChromeCommand::DevTools) refuses
@@ -1053,11 +1068,11 @@ impl App {
     /// time. Chromium's own behavior (saving silently into the Downloads
     /// folder with nothing on screen) is never used.
     /// [`DownloadDecision::SaveTo`] saves at an absolute path the application
-    /// chose without asking, for example its own exports into a folder of its
-    /// own. [`DownloadDecision::Deny`] saves nothing.
+    /// chose without asking (for example its own exports into a folder of its
+    /// own). [`DownloadDecision::Deny`] saves nothing.
     ///
-    /// Every download a page starts reaches the hook, several at once
-    /// included. Chromium's prompt for multiple downloads never shows.
+    /// Every download a page starts reaches the hook including several at
+    /// once. Chromium's prompt for multiple downloads never shows.
     ///
     /// Runs on the UI thread before the download starts and must not
     /// block. A hook that panics refuses the download. Downloads from
@@ -1066,8 +1081,9 @@ impl App {
     ///
     /// ```no_run
     /// # use kurogane::{App, DownloadDecision, Origin};
+    /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
     /// let exports = std::env::temp_dir().join("my-app-exports");
-    /// let own = Origin::parse("app://app").unwrap();
+    /// let own = Origin::parse("app://app")?;
     /// App::new("./dist")
     ///     .on_download(move |download, _| {
     ///         if download.origin() == &own {
@@ -1077,6 +1093,8 @@ impl App {
     ///         }
     ///     })
     ///     .run_or_exit();
+    /// # Ok(())
+    /// # }
     /// ```
     pub fn on_download<F>(mut self, f: F) -> Self
     where
@@ -1090,9 +1108,9 @@ impl App {
     /// the screen, the location, notifications, reading the clipboard and the
     /// rest of [`Permission`](crate::Permission)).
     ///
-    /// Without a hook the request is denied, as it is when the hook answers
+    /// The request is denied without a hook or when the hook answers
     /// [`PermissionDecision::Default`]. No page gets a device or a permission
-    /// the application did not allow. Chromium's own prompt never shows, in a
+    /// the application did not allow. Chromium's own prompt never shows in a
     /// window or an embedded browser. [`PermissionDecision::Allow`] grants
     /// everything the request asks for and [`PermissionDecision::Deny`] none
     /// of it. A page asking for a camera and a microphone together gets both
@@ -1108,10 +1126,10 @@ impl App {
     /// Allowing [`Permission::ScreenVideo`](crate::Permission::ScreenVideo)
     /// lets the page record the whole screen. There is no picker.
     ///
-    /// Chromium remembers its answer to a web site (http, https), granted or
-    /// denied, in the profile. The site's later requests get it without
-    /// reaching the hook; [`AppHandle::forget_permissions`] makes them ask
-    /// again. A camera, a microphone and the screen are never remembered.
+    /// Chromium remembers its answer to a web site (http or https) in the
+    /// profile whether granted or denied. The site's later requests get it
+    /// without reaching the hook; [`AppHandle::forget_permissions`] makes them
+    /// ask again. A camera, a microphone and the screen are never remembered.
     /// For the application's own pages nothing is remembered and a grant
     /// that must still hold after the request does not. Such a page is told
     /// yes for notifications and the location but cannot show a notification
@@ -1123,7 +1141,8 @@ impl App {
     ///
     /// ```no_run
     /// # use kurogane::{App, Origin, Permission, PermissionDecision};
-    /// let own = Origin::parse("app://app").unwrap();
+    /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+    /// let own = Origin::parse("app://app")?;
     /// App::new("./dist")
     ///     .on_permission(move |request, _| {
     ///         let devices = request
@@ -1137,6 +1156,8 @@ impl App {
     ///         }
     ///     })
     ///     .run_or_exit();
+    /// # Ok(())
+    /// # }
     /// ```
     pub fn on_permission<F>(mut self, f: F) -> Self
     where
@@ -1148,11 +1169,11 @@ impl App {
 
     /// Edits the menu a right-click opens.
     ///
-    /// Kurogane builds the same menu in a window and in an embedded
-    /// browser, never Chromium's own:
+    /// Kurogane builds its own menu rather than Chromium's. It is the same in
+    /// a window and in an embedded browser:
     ///
     /// - in a text field the editing items (Undo, Redo, Cut, Copy, Paste,
-    ///   Paste as plain text, Select all), under Chromium's spelling
+    ///   Paste as plain text and Select all) under Chromium's spelling
     ///   suggestions and Add to dictionary on a misspelled word
     /// - Copy on a selection
     /// - nothing elsewhere
@@ -1163,14 +1184,14 @@ impl App {
     /// names a link, an image, a selection or a text field). It may add,
     /// remove or reorder the menu's items. Items are Kurogane's own
     /// ([`StandardItem`](crate::StandardItem)), the application's
-    /// ([`MenuItem::new`](crate::MenuItem::new), whose choice goes to
+    /// ([`MenuItem::new`](crate::MenuItem::new); its choice goes to
     /// [`on_context_menu_command`](App::on_context_menu_command)),
     /// separators and submenus. A menu left empty does not show.
     ///
     /// A standard item whose command
     /// [`on_chrome_command`](App::on_chrome_command) refuses is left out and
     /// asked about again when chosen. Separators at an edge or next to
-    /// another are not shown, nor are submenus left empty. A page that draws
+    /// another are not shown. Neither are submenus left empty. A page that draws
     /// its own menu calls `preventDefault()` on the `contextmenu` event. No
     /// menu of Kurogane's opens then.
     ///
@@ -1203,7 +1224,7 @@ impl App {
 
     /// Runs an item of the application's that the user chose from a
     /// context menu ([`MenuItem::new`](crate::MenuItem::new) in
-    /// [`on_context_menu`](App::on_context_menu)), with what the menu was
+    /// [`on_context_menu`](App::on_context_menu)) with what the menu was
     /// opened on. An item chosen after the document the menu was opened on
     /// went away (a page that navigated while its menu stayed open) runs
     /// nothing.
@@ -1218,24 +1239,24 @@ impl App {
         self
     }
 
-    /// Hears each window of the application's close, with which it is and
-    /// where it was, to open it there again next time.
+    /// Hears each window of the application's close with which it is and
+    /// where it was. That lets the application open it there again next time.
     ///
     /// Asked once each for the start window, every
     /// [`AppInstance::create_window`] window and every window a page opened
     /// as the application's. It is asked however the window closes (the
-    /// user, the page, the application, Ctrl+C). Not for popups, DevTools or
-    /// a browser embedded in the application's own window.
+    /// user, the page, the application or Ctrl+C). Not for popups, DevTools
+    /// or a browser embedded in the application's own window.
     /// [`WindowClosing::name`](crate::WindowClosing::name) is the name the
-    /// window's options gave it, free for a new window from here on.
+    /// window's options gave it. It is free for a new window from here on.
     /// [`WindowClosing::placement`](crate::WindowClosing::placement) is where
     /// it was and how it showed. Given back to [`WindowOptions::placement`]
     /// it opens the window as it was on a display that is still there.
     ///
-    /// Runs on the UI thread as the window closes, before the application's
-    /// last window ends it. Saving a small settings file here is fine;
-    /// anything slow is not. A hook that panics is logged and the window
-    /// closes as it would. A later call replaces an earlier one.
+    /// Runs on the UI thread as the window closes and before the
+    /// application's last window ends it. Saving a small settings file here
+    /// is fine; anything slow is not. A hook that panics is logged and the
+    /// window closes as it would. A later call replaces an earlier one.
     ///
     /// ```no_run
     /// # use kurogane::{App, WindowOptions, WindowPlacement};
@@ -1264,14 +1285,14 @@ impl App {
 
     /// Answers the file choosers pages open. They are `<input type=file>` and
     /// the File System Access pickers (`showOpenFilePicker`,
-    /// `showSaveFilePicker`, `showDirectoryPicker`).
+    /// `showSaveFilePicker` and `showDirectoryPicker`).
     ///
     /// Chromium shows the system's file chooser without a hook or when it
     /// answers
     /// [`FileDialogDecision::Default`](crate::FileDialogDecision::Default).
     /// The hook can give the page files of its choosing instead
     /// ([`FileDialogDecision::Files`](crate::FileDialogDecision::Files)) for
-    /// the page to read, or cancel the dialog. The hook shows a picker of the
+    /// the page to read or cancel the dialog. The hook shows a picker of the
     /// application's own by taking a
     /// [`FileDialogResponder`](crate::FileDialogResponder) with
     /// [`FileDialogRequest::responder`](crate::FileDialogRequest::responder)
@@ -1281,7 +1302,7 @@ impl App {
     /// responder dropped unanswered cancels.
     ///
     /// Kurogane's own Save As dialog for a download is not asked about
-    /// ([`App::on_download`] decides where a download goes), nor are the
+    /// ([`App::on_download`] decides where a download goes). Neither are the
     /// dialogs of DevTools. Runs on the UI thread and must not block. A hook
     /// that panics cancels the dialog. A later call replaces an
     /// earlier one.
@@ -1291,7 +1312,7 @@ impl App {
     /// let inbox = std::env::temp_dir().join("inbox.txt");
     /// App::new("./dist")
     ///     .on_file_dialog(move |request, _| match request.kind() {
-    ///         // The page imports the inbox, whatever the user would pick
+    ///         // The page imports the inbox whatever the user would pick
     ///         FileDialogKind::Open => FileDialogDecision::Files(vec![inbox.clone()]),
     ///         _ => FileDialogDecision::Default,
     ///     })
@@ -1307,14 +1328,14 @@ impl App {
 
     /// Decides the drags that enter a browser embedded in the application's
     /// own window from another application (files from a file manager, a
-    /// link, selected text).
+    /// link or selected text).
     ///
     /// CEF asks only such a browser (Alloy style). A drag into one of
     /// Kurogane's own windows ([`App::window`],
-    /// [`AppInstance::create_window`], popups) is not asked about; its page
-    /// gets the drop as a browser's would. Asked as the drag enters, before
-    /// the page sees it. The hook sees the paths of the files dragged
-    /// ([`DragEnter::files`](crate::DragEnter::files)), which the page never
+    /// [`AppInstance::create_window`] or popups) is not asked about; its page
+    /// gets the drop as a browser's would. Asked as the drag enters and
+    /// before the page sees it. The hook sees the paths of the files dragged
+    /// ([`DragEnter::files`](crate::DragEnter::files)); the page never
     /// does. A page gets a dropped file's name and contents only.
     /// [`DragDecision::Refuse`](crate::DragDecision::Refuse) keeps the drag
     /// from the page altogether and the pointer shows it cannot drop there.
@@ -1351,13 +1372,13 @@ impl App {
         self
     }
 
-    /// Hears a page's title change, its `<title>` as it loads or
-    /// `document.title` set by a script.
+    /// Hears a page's title change (its `<title>` as it loads or
+    /// `document.title` set by a script).
     ///
     /// Kurogane titles a window after its page itself unless the window's
     /// options fixed a title ([`WindowOptions::title`]). The hook hears of
-    /// every change either way, a popup's and an embedded browser's
-    /// included, DevTools' not. Runs on the UI thread and must not block. A
+    /// every change either way including a popup's and an embedded
+    /// browser's but not DevTools'. Runs on the UI thread and must not block. A
     /// hook that panics is logged. A later call replaces an earlier one.
     ///
     /// ```no_run
@@ -1378,8 +1399,8 @@ impl App {
     /// and then `exitFullscreen()` or the user's Escape.
     ///
     /// A window enters and leaves fullscreen with its page by itself. The
-    /// hook hears of it, to hide the application's own controls for
-    /// example. Not for DevTools. Kurogane does not resize a browser
+    /// hook hears of it (to hide the application's own controls for
+    /// example). Not for DevTools. Kurogane does not resize a browser
     /// embedded in the application's own window; the application sizes it.
     /// Runs on the UI thread and must not block. A hook that panics is
     /// logged. A later call replaces an earlier one.
@@ -1403,64 +1424,64 @@ impl App {
     /// Defaults to [`SandboxMode::Disabled`].
     ///
     /// [`SandboxMode::Chromium`] is checked before CEF starts and fails with a
-    /// [`RuntimeError`] when this platform or machine cannot enforce it. See
+    /// [`RuntimeError`] when this platform or machine cannot support it. See
     /// [`SandboxMode::Chromium`] for the per-platform requirements.
     pub fn sandbox_mode(mut self, mode: SandboxMode) -> Self {
         self.sandbox_mode = mode;
         self
     }
 
-    /// Override GPU backend selection.
+    /// Overrides GPU backend selection.
     pub fn gpu_mode(mut self, mode: GpuMode) -> Self {
         self.gpu_mode = mode;
         self
     }
 
-    /// Turns on offscreen browsers, which
+    /// Turns on the offscreen browsers
     /// [`AppInstance::create_offscreen_browser`](crate::AppInstance::create_offscreen_browser)
     /// creates.
     ///
     /// CEF takes windowless rendering at startup only. An application that
     /// creates no offscreen browser leaves it off.
     ///
-    /// On Linux it also puts ANGLE on EGL, which Chromium's textures need, unless
-    /// the application chose a backend with [`App::gpu_mode`] or a `use-angle`
-    /// flag.
+    /// On Linux it also puts ANGLE on EGL (Chromium's textures need it)
+    /// unless the application chose a backend with [`App::gpu_mode`] or a
+    /// `use-angle` flag.
     pub fn offscreen(mut self) -> Self {
         self.offscreen = true;
         self
     }
 
-    /// Turns on offscreen frames in a ring of GPU textures on the GPU of
-    /// `choice`, which
-    /// [`OffscreenOptions::gpu_frames`](crate::OffscreenOptions::gpu_frames) asks
-    /// for.
+    /// Turns on the offscreen frames
+    /// [`FrameSink::gpu_frames`](crate::FrameSink::gpu_frames) asks for in a
+    /// ring of GPU textures on the GPU of `choice`. The offscreen browsers of
+    /// [`App::offscreen`] come with it.
     ///
     /// Chromium takes its GPU at startup only. It runs on this one for the
-    /// application's life, windows included.
+    /// application's life including its windows.
     #[cfg(feature = "gpu-frames")]
     pub fn gpu_frames(mut self, choice: crate::GpuChoice) -> Self {
         self.gpu_frames = Some(choice);
-        self
+        self.offscreen()
     }
 
-    /// Override how cookies and saved passwords are protected at rest.
+    /// Overrides how cookies and saved passwords are protected at rest.
     ///
     /// Defaults to the platform credential store. `CredentialStorage::Basic`
-    /// trades encryption for a fixed built-in key, which keeps unsigned builds
+    /// trades encryption for a fixed built-in key. That keeps unsigned builds
     /// and keyring-less hosts from prompting on every run.
     pub fn credential_storage(mut self, storage: CredentialStorage) -> Self {
         self.credential_storage = storage;
         self
     }
 
-    /// Add a Chromium flag with no value.
+    /// Adds a Chromium flag with no value.
     ///
-    /// The name is a Chromium switch name, with or without its leading `--`
-    /// or `-` (or `/` on Windows); on Windows it is case-insensitive, as
+    /// The name is a Chromium switch name with or without its leading `--`
+    /// or `-` (or `/` on Windows). On Windows it is case-insensitive as
     /// Chromium treats it. The flag overrides the runtime's own setting of
-    /// the same switch; the feature lists, which only add (see
-    /// [`App::chromium_flag_with_value`]), are left as they are. A name
+    /// the same switch; the feature lists only add (see
+    /// [`App::chromium_flag_with_value`]) and are left as they are. A name
     /// holding `=` is logged and skipped; a value goes in
     /// [`App::chromium_flag_with_value`].
     ///
@@ -1474,10 +1495,10 @@ impl App {
     /// Adds a Chromium flag with a value.
     ///
     /// The name is read as [`App::chromium_flag`] reads it. The last value
-    /// given for a switch wins, over the runtime's own value too.
+    /// given for a switch wins even over the runtime's own value.
     /// `disable-features` and `enable-features` differ. Their value adds its
-    /// features to the list after CEF's own, the ones the application was
-    /// launched with and those given before, each feature once. An
+    /// features once each to the list after CEF's own, the ones the
+    /// application was launched with and those given before. An
     /// `enable-features` entry in any form Chromium reads (`Name`,
     /// `Name:param/value`, `Name<Study` or `*Name`) turns back on a feature
     /// Kurogane turns off (see [`App::chromium_pref`]).
@@ -1499,11 +1520,11 @@ impl App {
         self
     }
 
-    /// Remove a Chromium flag Kurogane would pass.
+    /// Removes a Chromium flag Kurogane would pass.
     ///
     /// The name is read as [`App::chromium_flag`] reads it. Kurogane then
-    /// passes no such switch, neither one of its defaults nor one a setting
-    /// such as [`App::gpu_mode`] sets, nor one the application gave before.
+    /// passes no such switch (neither one of its defaults nor one a setting
+    /// such as [`App::gpu_mode`] sets nor one the application gave before).
     /// A flag given after sets it again. For `disable-features` or
     /// `enable-features` it drops Kurogane's entries and the application's
     /// earlier ones; CEF's own and the launch's stay. A switch the
@@ -1511,7 +1532,7 @@ impl App {
     ///
     /// ```no_run
     /// # use kurogane::App;
-    /// // Chrome's stack-sampling profiler, which Kurogane turns off
+    /// // Chrome's stack-sampling profiler Kurogane turns off
     /// App::new("dist")
     ///     .without_chromium_flag("disable-stack-profiler")
     ///     .run_or_exit();
@@ -1521,16 +1542,16 @@ impl App {
         self
     }
 
-    /// Set a Chromium preference.
+    /// Sets a Chromium preference.
     ///
-    /// The name is Chromium's, such as `extensions.block_external_extensions`.
-    /// It is the profile's preference when the profile has one of that name
-    /// and else Chromium's global one. The value takes the place of
+    /// The name is Chromium's (`extensions.block_external_extensions` for
+    /// example). It is the profile's preference when the profile has one of
+    /// that name and else Chromium's global one. The value takes the place of
     /// Kurogane's own. A new profile starts with it. Chromium reads some
-    /// preferences only as the profile starts, so in a profile holding another
+    /// preferences only as the profile starts; in a profile holding another
     /// value those change at the next start. A null value returns the
-    /// preference to Chromium's default. A name Chromium does not have, or a
-    /// value it refuses, is logged and skipped.
+    /// preference to Chromium's default. A name Chromium does not have or a
+    /// value it refuses is logged and skipped.
     ///
     /// Preferences are declarative. One set at an earlier start and given
     /// no more returns to Chromium's default.
@@ -1545,13 +1566,12 @@ impl App {
     /// | `component_updates.component_updates_enabled` | `false` |
     /// | `network_time.network_time_queries_enabled` | `false` |
     ///
-    /// It also turns off the features `AimEnabled`, `MediaRouter`,
-    /// `SpareRendererForSitePerProcess` and `MacAppCodeSignClone`, which no
-    /// preference gates. An
-    /// `enable-features` entry turns one back on (see
-    /// [`App::chromium_flag_with_value`]). Chrome's stack-sampling profiler,
-    /// which nothing else gates, is off through `--disable-stack-profiler`;
-    /// [`App::without_chromium_flag`] turns it back on.
+    /// It also turns off the features no preference gates (`AimEnabled`,
+    /// `MediaRouter`, `SpareRendererForSitePerProcess` and
+    /// `MacAppCodeSignClone`). An `enable-features` entry turns one back on
+    /// (see [`App::chromium_flag_with_value`]). Nothing else gates Chrome's
+    /// stack-sampling profiler. It is off through `--disable-stack-profiler`
+    /// and [`App::without_chromium_flag`] turns it back on.
     ///
     /// ```no_run
     /// # use kurogane::App;
@@ -1565,15 +1585,15 @@ impl App {
         self
     }
 
-    /// Initialize CEF and return an AppInstance.
+    /// Initializes CEF and returns an AppInstance.
     ///
     /// In a Chromium helper process this never returns; see
     /// [Processes](App#processes).
     ///
     /// # Errors
     ///
-    /// [`RuntimeError::InvalidConfiguration`] lists every builder problem
-    /// before anything starts; the other variants report startup failures.
+    /// [`RuntimeError::InvalidConfiguration`] for every builder problem at
+    /// once before anything starts. Any other variant for a startup failure.
     pub fn build(self) -> Result<AppInstance, RuntimeError> {
         self.launch(RuntimeMode::Views)
     }
@@ -1587,7 +1607,7 @@ impl App {
         self.launch(RuntimeMode::Embedded)
     }
 
-    /// Checks the configuration, then starts the runtime in `mode`.
+    /// Checks the configuration and starts the runtime in `mode`.
     fn launch(mut self, mode: RuntimeMode) -> Result<AppInstance, RuntimeError> {
         if let Some(options) = &self.start_window {
             if mode == RuntimeMode::Embedded {
@@ -1615,8 +1635,8 @@ impl App {
         {
             self.problems.push(ConfigError::InvalidWindowIcon);
         }
-        // CEF takes an absolute profile path, and one relative to the
-        // working directory would move with it
+        // CEF takes an absolute profile path; one relative to the working
+        // directory would move with it
         if let Some(dir) = &self.profile_dir {
             if !dir.is_absolute() {
                 self.problems.push(ConfigError::InvalidProfileDir(
@@ -1678,8 +1698,12 @@ impl App {
             profile_dir,
             gpu_mode,
             offscreen,
+            // The browser process finds the frame rings' GPU once before
+            // Chromium starts on it; a helper process has no use for it
             #[cfg(feature = "gpu-frames")]
-            gpu_frames,
+            gpu_adapter: gpu_frames
+                .filter(|_| crate::runtime::is_browser_process())
+                .map(crate::offscreen::find_gpu_adapter),
             credential_storage,
             chromium_flags,
             chromium_prefs,
@@ -1694,12 +1718,12 @@ impl App {
         crate::runtime::start(spec, router)
     }
 
-    /// Start the application and run the message loop.
+    /// Starts the application and runs the message loop.
     ///
     /// # Errors
     ///
-    /// As [`App::build`]. Returns [`ConfigError::SchedulerWithRunLoop`] when a
-    /// [`App::scheduler`] is configured, since [`App::run`] owns the message loop.
+    /// As [`App::build`]. [`ConfigError::SchedulerWithRunLoop`] for a
+    /// configured [`App::scheduler`]; [`App::run`] owns the message loop.
     pub fn run(mut self) -> Result<(), RuntimeError> {
         if self.scheduler.is_some() {
             self.problems.push(ConfigError::SchedulerWithRunLoop);
@@ -1707,14 +1731,14 @@ impl App {
         self.build()?.run()
     }
 
-    /// Initialize the application without entering a message loop.
+    /// Initializes the application without entering a message loop.
     pub fn start(self) -> Result<AppInstance, RuntimeError> {
         self.build()
     }
 
-    /// Run the application and terminate the process on failure, after
-    /// printing the error and each of its causes.
-    /// Intended for binaries. Libraries embedding the runtime should use run() instead.
+    /// Runs the application and terminates the process on failure after
+    /// printing the error and each of its causes. Intended for binaries;
+    /// libraries embedding the runtime should use run() instead.
     pub fn run_or_exit(self) {
         if let Err(e) = self.run() {
             use std::io::Write as _;
@@ -1756,8 +1780,8 @@ mod tests {
         )
     }
 
-    /// Whether `call` ended the application of the handle it was given. With
-    /// nothing open, a shutdown ends it at once.
+    /// Returns whether `call` ended the application of the handle it was
+    /// given. A shutdown with nothing open ends it at once.
     fn ends(call: impl FnOnce(&AppHandle)) -> bool {
         let handle = AppHandle::detached();
         call(&handle);
@@ -1766,6 +1790,13 @@ mod tests {
 
     fn ignored() -> BinaryResponder {
         BinaryResponder::new(Box::new(|_| {}))
+    }
+
+    #[cfg(feature = "gpu-frames")]
+    #[test]
+    fn gpu_frames_turn_offscreen_browsers_on() {
+        let app = App::new("./dist").gpu_frames(crate::GpuChoice::HighPerformance);
+        assert!(app.offscreen);
     }
 
     #[test]
@@ -1893,7 +1924,7 @@ mod tests {
         assert_eq!(launch.switch("theme"), Some("dark"));
         assert_eq!(launch.switch("notes.txt"), None);
 
-        // Chromium stores them lowercased on Windows, and looks them up so
+        // Chromium stores them lowercased on Windows and looks them up that way
         #[cfg(target_os = "windows")]
         assert_eq!(launch.switch("New-Window"), Some(""));
     }
@@ -2073,10 +2104,10 @@ mod tests {
 
         assert_eq!(PumpRequest::Now.deadline(now), now);
         assert_eq!(PumpRequest::After(delay).deadline(now), now + delay);
-        // Past what an Instant holds: now, since pumping early is safe
+        // Past what an Instant holds the deadline is now; pumping early is safe
         assert_eq!(PumpRequest::After(Duration::MAX).deadline(now), now);
 
-        // Copy and Eq: a host can keep a request and compare it
+        // Copy and Eq let a host keep a request and compare it
         let request = PumpRequest::After(delay);
         let kept = request;
         assert_eq!(request, kept);
@@ -2104,7 +2135,7 @@ mod tests {
         crate::capability::Filesystem::builder()
     }
 
-    /// A configuration the builder rejects, whatever the machine.
+    /// A configuration the builder rejects on any machine.
     fn rejected_filesystem() -> FilesystemBuilder {
         let mut builder = crate::capability::Filesystem::builder();
         let scope = builder.scope("data", |_| {});
@@ -2124,8 +2155,8 @@ mod tests {
 
     #[test]
     fn helper_processes_open_no_filesystem_roots() {
-        // The builder would fail if it were built, so a clean helper means
-        // nothing was opened; nor is anything registered to serve
+        // The builder would fail if it were built; a clean helper means nothing
+        // was opened. Nothing is registered to serve either
         let helper = App::new("./dist").install_filesystem(rejected_filesystem(), false);
 
         assert!(helper.filesystem_error.is_none());

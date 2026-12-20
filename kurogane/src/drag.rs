@@ -1,9 +1,9 @@
-//! A drag from another application into a browser embedded in the
-//! application's own window.
+//! Drags from another application into an embedded browser.
 //!
-//! A drag carries files from a file manager, a link or selected text. CEF
-//! asks as it enters (OnDragEnter), before the page sees a `dragenter`. It
-//! asks only for an embedded (Alloy-style) browser. Into a Chrome-style Views
+//! An embedded browser sits in the application's own window. A drag carries
+//! files from a file manager, a link or selected text. CEF asks as it enters
+//! (OnDragEnter) before the page sees a `dragenter`. It asks only for an
+//! embedded (Alloy-style) browser. Into a Chrome-style Views
 //! window (Kurogane's own) it asks nothing and the page gets the drop.
 //! The application's [`App::on_drag_enter`](crate::App::on_drag_enter) hook
 //! may refuse it. The hook sees the paths of the files dragged. A page never
@@ -19,7 +19,7 @@ use crate::acl::Origin;
 use crate::browser_registry::BrowserId;
 use crate::runtime::AppHandle;
 
-/// A drag entering a window, passed to
+/// Drag entering a window for
 /// [`App::on_drag_enter`](crate::App::on_drag_enter).
 #[derive(Debug, Clone)]
 pub struct DragEnter {
@@ -47,34 +47,34 @@ impl DragEnter {
         }
     }
 
-    /// The paths of the files dragged, as the system gives them; empty for
-    /// a drag of no file.
+    /// Paths of the files dragged as the system gives them; empty for a drag
+    /// of no file.
     pub fn files(&self) -> &[PathBuf] {
         &self.files
     }
 
-    /// The link dragged, if it is one.
+    /// Link dragged; none for a drag of no link.
     pub fn link_url(&self) -> Option<&str> {
         self.link_url.as_deref()
     }
 
-    /// The text dragged, if it is some.
+    /// Text dragged; none for a drag of no text.
     pub fn text(&self) -> Option<&str> {
         self.text.as_deref()
     }
 
-    /// The origin of the page the drag enters. It is the window's own page.
+    /// Origin of the page the drag enters. It is the window's own page.
     pub fn origin(&self) -> &Origin {
         &self.origin
     }
 
-    /// The browser the drag enters.
+    /// Browser the drag enters.
     pub fn browser(&self) -> Option<BrowserId> {
         self.browser
     }
 }
 
-/// The answer of [`App::on_drag_enter`](crate::App::on_drag_enter).
+/// Answer of [`App::on_drag_enter`](crate::App::on_drag_enter).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 #[non_exhaustive]
 pub enum DragDecision {
@@ -114,7 +114,7 @@ pub(crate) fn refused(app: &AppHandle, drag: &DragEnter) -> bool {
     }
 }
 
-/// `path` unless it is empty.
+/// Returns `path` as a `PathBuf` unless it is empty.
 pub(crate) fn non_empty(path: String) -> Option<PathBuf> {
     (!path.is_empty()).then(|| Path::new(&path).to_path_buf())
 }

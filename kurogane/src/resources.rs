@@ -1,10 +1,10 @@
-//! Locating a packaged application's own files at runtime.
+//! Locates a packaged application's own files at runtime.
 
 use std::path::PathBuf;
 
-/// The directory a packaged application's bundled resources live in.
+/// Returns the directory a packaged application's bundled resources live in.
 ///
-/// Returns `None` when the application is not running from a recognised
+/// Returns `None` when the application is not running from a recognized
 /// bundle or its executable path cannot be resolved.
 ///
 /// ```no_run

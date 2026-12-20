@@ -13,10 +13,11 @@ use crate::window::shown_state;
 use crate::window_options::{WindowPlacement, WindowState};
 use crate::window_registry::WindowId;
 
-/// A window of the application's closing, passed to
-/// [`App::on_window_closing`](crate::App::on_window_closing). It says which
-/// window it is and where it was, to open it there again with
-/// [`WindowOptions::placement`](crate::WindowOptions::placement).
+/// Report of an application window closing for
+/// [`App::on_window_closing`](crate::App::on_window_closing). It names the
+/// window and where it was. Its placement given to
+/// [`WindowOptions::placement`](crate::WindowOptions::placement) opens a
+/// window there again.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct WindowClosing {
     window: WindowId,
@@ -25,24 +26,24 @@ pub struct WindowClosing {
 }
 
 impl WindowClosing {
-    /// The window
+    /// Window
     /// [`AppInstance::create_window`](crate::AppInstance::create_window)
     /// returned or the start window.
     pub fn window(&self) -> WindowId {
         self.window
     }
 
-    /// The name its options gave it
+    /// Name its options gave it
     /// ([`WindowOptions::name`](crate::WindowOptions::name)); none for a
-    /// window opened without one, as a page's is. The name is free from
-    /// this report on. A window opened now may take it.
+    /// window opened without one like a page's. The name is free from this
+    /// report on. A window opened now may take it.
     pub fn name(&self) -> Option<&str> {
         self.name.as_deref()
     }
 
     /// Where the window was and how it showed. A window maximized,
-    /// minimized or fullscreen gives the place and size it restores to, not
-    /// the display it fills. The state is `Normal`, `Maximized` or
+    /// minimized or fullscreen gives the place and size it restores to
+    /// rather than the display it fills. The state is `Normal`, `Maximized` or
     /// `Fullscreen`. A window minimized or never shown gives the state it
     /// shows in once restored. The placement given back opens a window the
     /// user sees.
@@ -55,24 +56,24 @@ impl WindowClosing {
     }
 }
 
-/// An application window whose browser has closed, as the registry had it.
+/// Registry entry of an application window whose browser has closed.
 pub(crate) struct Closing {
     pub(crate) id: WindowId,
-    /// Its name, which the registry has just let go
+    /// Name the registry has just let go.
     pub(crate) name: Option<String>,
     pub(crate) window: Window,
-    /// Where it restores to, as its bounds callbacks said
+    /// Bounds it restores to as its bounds callbacks reported.
     pub(crate) restored: Option<Rect>,
-    /// The state it showed in when last not minimized
+    /// State it showed in when last not minimized.
     pub(crate) shown: WindowState,
 }
 
-/// Tells the application's hook that `closing`'s window closes. UI thread,
-/// from the browser's OnBeforeClose, which every way a window closes goes
-/// through while the window still answers, before the last one ends the
-/// application. Call it with no registry guard held. The hook may read the
-/// application's state. A hook that panics is logged and the window closes
-/// as it would.
+/// Tells the application's hook that `closing`'s window closes. Runs on the
+/// UI thread from the browser's OnBeforeClose. Every way a window closes
+/// passes through it while the window still answers and before the last one
+/// ends the application. Call it with no registry guard held; the hook may
+/// read the application's state. A hook that panics is logged and the window
+/// closes as it would.
 pub(crate) fn report(app: &AppHandle, closing: Closing) {
     let Some(hooks) = app.hooks() else {
         return;
@@ -83,8 +84,8 @@ pub(crate) fn report(app: &AppHandle, closing: Closing) {
     let window = &closing.window;
     let now = shown_state(window);
     let state = match now {
-        // A minimized window comes back as it showed before. One CEF opened
-        // hidden is minimized too (Windows) and comes back as it opened
+        // A minimized window comes back as it showed before. On Windows one
+        // CEF opened hidden is minimized too and comes back as it opened
         WindowState::Minimized => closing.shown,
         // On macOS a zoomed window on another Space reads normal. It keeps
         // the state it showed in at its last frame
@@ -98,8 +99,8 @@ pub(crate) fn report(app: &AppHandle, closing: Closing) {
         | WindowState::Fullscreen
         | WindowState::Hidden => now,
     };
-    // A window closing in its normal state restores to where it is, a size
-    // still settling included (crate::window_registry)
+    // A window closing in its normal state restores to where it is including
+    // a size still settling (crate::window_registry)
     let restored = match state {
         WindowState::Normal if now == WindowState::Normal => {
             Some(window.client_area_bounds_in_screen())

@@ -23,13 +23,13 @@ pub(crate) mod pacing;
 pub(crate) mod renderer_outbox;
 pub(crate) mod browser_outbox;
 
-// Public API: the types handlers see.
+// Public types handlers see
 pub use browser_state::{ErrorCode, IpcError};
 pub use request_response::BinaryResponder;
 pub use responder::Responder;
 pub use stream::{StreamHandler, StreamResponder};
 
-// Runtime wiring, crate-internal.
+// Crate-internal runtime wiring
 pub(crate) use browser::handle_ipc_message;
 pub(crate) use renderer::IpcRenderProcessHandler;
 pub(crate) use browser_state::{FrameId, IpcContext};

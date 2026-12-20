@@ -1,7 +1,7 @@
 //! Chromium as a child browser in a window SDL3 makes and an event loop SDL3 runs.
 //!
 //! SDL's window hands its native handle to Kurogane through raw-window-handle.
-//! On Linux SDL runs on X11, where Chromium needs its parent.
+//! On Linux SDL runs on X11 since Chromium needs its parent there.
 //!
 //! Chromium is pumped at the earliest deadline it asked for and at least every
 //! 33 ms. The scheduler pushes an SDL user event from any thread to wake the
@@ -12,8 +12,8 @@
 //! event from inside that loop. An event watch pumps Chromium there.
 //!
 //! Closing the window closes the browser first. The loop keeps pumping until
-//! should_shutdown() turns true, then drops the window and shuts Kurogane
-//! down.
+//! should_shutdown() turns true. Only then does it drop the window and shut
+//! Kurogane down.
 
 use std::cell::OnceCell;
 use std::sync::{Arc, OnceLock};
@@ -27,7 +27,7 @@ use sdl3::video::Window;
 /// User event that wakes SDL's loop.
 struct Wake;
 
-/// What SDL's loop and the event watch share on the main thread.
+/// State SDL's loop and the event watch share on the main thread.
 struct Host {
     runtime: AppInstance,
     schedule: PumpSchedule,
@@ -35,12 +35,12 @@ struct Host {
 }
 
 thread_local! {
-    /// The host once SDL's loop runs. SDL also calls the event watch on each
-    /// thread that pushes an event, where this stays empty.
+    /// Host once SDL's loop runs. SDL also calls the event watch on each
+    /// thread that pushes an event; this stays empty there.
     static HOST: OnceCell<Host> = const { OnceCell::new() };
 }
 
-/// Runs `f` with the host, on the main thread once SDL's loop runs.
+/// Runs `f` with the host on the main thread once SDL's loop runs.
 fn with_host(f: impl FnOnce(&Host)) {
     HOST.with(|host| {
         if let Some(host) = host.get() {
@@ -50,8 +50,8 @@ fn with_host(f: impl FnOnce(&Host)) {
 }
 
 impl Host {
-    /// Runs SDL's loop until the browser has closed, then drops the window and
-    /// shuts Kurogane down.
+    /// Runs SDL's loop until the browser has closed and only then drops the
+    /// window and shuts Kurogane down.
     fn run(&self, sdl: &Sdl, window: Window) {
         let mut events = sdl.event_pump().expect("SDL has an event pump");
         while !self.runtime.should_shutdown() {
@@ -78,12 +78,12 @@ impl Host {
             self.schedule.pump_if_due(&self.runtime);
         }
 
-        // The browser is gone, whatever closed it; the window goes first
+        // The browser is gone whatever closed it; the window goes first
         drop(window);
         self.runtime.shutdown();
     }
 
-    /// Answers each event as SDL sends it, inside the system's move and resize
+    /// Answers each event as SDL sends it inside the system's move and resize
     /// loop too.
     fn watch(&self, event: Event) {
         match event {
@@ -91,7 +91,7 @@ impl Host {
                 win_event: WindowEvent::Exposed,
                 ..
             } => self.schedule.pump_if_due(&self.runtime),
-            // Chromium placed the browser once; keep it filling the window, in
+            // Chromium placed the browser once; keep it filling the window in
             // pixels (the loop places it in points on macOS)
             #[cfg(not(target_os = "macos"))]
             Event::Window {
@@ -139,8 +139,8 @@ fn main() {
     })
     .expect("Kurogane failed to start");
 
-    // CEF parents a child browser to an X11 window on Linux, under XWayland in
-    // a Wayland session
+    // On Linux CEF parents a child browser to an X11 window (under XWayland in
+    // a Wayland session)
     #[cfg(target_os = "linux")]
     sdl3::hint::set("SDL_VIDEO_DRIVER", "x11");
     // Chromium's window takes the X screen's default visual and fails under a

@@ -1,6 +1,6 @@
 //! Quoting for the shell scripts a bundle starts through.
 
-/// Quotes `value` as one `sh` word that expands nothing. Inside single
+/// Returns `value` as one `sh` word that expands nothing. Inside single
 /// quotes only a `'` is special; it is written as `'\''`.
 pub fn sh_quote(value: &str) -> String {
     format!("'{}'", value.replace('\'', r"'\''"))

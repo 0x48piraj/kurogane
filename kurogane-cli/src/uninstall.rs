@@ -79,8 +79,8 @@ impl Confirm {
     }
 }
 
-/// Removes everything recorded for the installation and its Kurogane data,
-/// unless `keep_data` is set.
+/// Removes everything recorded for the installation. Kurogane's runtimes and
+/// caches go too unless `keep_data` is set.
 fn uninstall(exe: &Path, installed: &Installed, keep_data: bool, confirm: Confirm) -> Result<()> {
     let receipt = &installed.receipt;
     let bin = exe
@@ -200,7 +200,7 @@ enum Owner {
 }
 
 impl Owner {
-    /// Identifies who manages `exe` from its installation location.
+    /// Returns who manages `exe` judged by its installation location.
     fn of(exe: &Path, cargo_bin: Option<&Path>) -> Self {
         if exe.starts_with("/nix/store") {
             Self::Nix
@@ -232,7 +232,7 @@ impl Owner {
     }
 }
 
-/// Returns Cargo's `bin` folder, where `cargo install` puts binaries.
+/// Returns Cargo's `bin` folder (where `cargo install` puts binaries).
 fn cargo_bin() -> Option<PathBuf> {
     let home = std::env::var_os("CARGO_HOME")
         .filter(|v| !v.is_empty())
@@ -251,7 +251,7 @@ fn remove_data(failed: &mut Vec<String>) {
     failed.extend(labels.into_iter().map(String::from));
 }
 
-/// Reports where application profiles are kept, if any exist.
+/// Reports where application profiles are kept when any exist.
 fn note_profiles() {
     let profiles = profiles_root();
     if profiles.exists() {
@@ -298,9 +298,9 @@ fn remove_binary(exe: &Path, _home: &Path) -> io::Result<()> {
 
 #[cfg(windows)]
 fn remove_binary(exe: &Path, home: &Path) -> io::Result<()> {
-    // A running executable cannot be deleted on Windows. Move it out of
-    // `home` now so the folders can be removed; a helper process deletes it
-    // after this process exits
+    // Windows cannot remove a running executable. Move it out of `home` now
+    // so the folders can be removed; a helper process removes it after this
+    // process exits
     let outside = if exe.starts_with(home) {
         home
     } else {
@@ -334,7 +334,7 @@ fn prune_data_roots() {
 }
 
 fn remove_if_empty(dir: &Path) {
-    // A folder that is not empty is kept, so the error is ignored
+    // A folder that is not empty is kept; the error is ignored
     let _ = fs::remove_dir(dir);
 }
 

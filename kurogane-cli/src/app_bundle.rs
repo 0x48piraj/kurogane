@@ -32,7 +32,7 @@ fn frameworks_dir(app_dir: &Path) -> std::path::PathBuf {
     app_dir.join("Contents").join("Frameworks")
 }
 
-/// Folder of `Contents/Resources` holding CEF's licence and credits.
+/// Folder of `Contents/Resources` holding CEF's license and credits.
 const CEF_NOTICES_DIR: &str = "Chromium Embedded Framework";
 
 /// Returns `Contents/Resources`.
@@ -40,7 +40,8 @@ fn resources_dir(app_dir: &Path) -> std::path::PathBuf {
     app_dir.join("Contents").join("Resources")
 }
 
-/// The bundle identifier for an application, configured or derived.
+/// Returns the configured or derived bundle identifier of the application
+/// `meta` describes.
 fn bundle_identifier(meta: &AppMetadata) -> String {
     meta.identifier
         .clone()
@@ -110,10 +111,10 @@ fn write_info_plist(
 
 /// Returns a fallback bundle identifier for projects without `[app].identifier`.
 ///
-/// Usable for local builds; Developer ID distribution needs an identifier
-/// under the signing team's own domain, hence the config key.
+/// It serves local builds. Developer ID distribution needs an identifier
+/// under the signing team's own domain; the config key exists for that.
 ///
-/// Non-ASCII and non-alphanumeric characters in the name are replaced with `-`.
+/// Non-ASCII and non-alphanumeric characters in `name` are replaced with `-`.
 fn default_identifier(name: &str) -> String {
     let slug: String = name
         .to_lowercase()
@@ -133,7 +134,8 @@ const HELPERS: &[(&str, &str)] = &[
     (" (Alerts)", "helper.alerts"),
 ];
 
-/// Writes `Contents/Info.plist` for a helper bundle, kept out of the Dock.
+/// Writes `Contents/Info.plist` for a helper bundle and keeps the helper out
+/// of the Dock.
 fn write_helper_plist(
     helper_app: &Path,
     name: &str,
@@ -146,7 +148,7 @@ fn write_helper_plist(
     write_plist(helper_app, &plist)
 }
 
-/// Installs the helper bundles into `Contents/Frameworks/`, each running
+/// Installs the helper bundles into `Contents/Frameworks/`. Each runs
 /// `executable`.
 fn install_helpers(
     frameworks: &Path,
@@ -249,7 +251,7 @@ fn install_icon(resources: &Path, icon: &Path) -> Result<bool> {
 }
 
 /// Builds and optionally signs a macOS `.app` bundle declaring what `macos`
-/// says, its helpers running `helper` (see
+/// says. Its helpers run `helper` (see
 /// [`crate::framework_link::helper_executable`]).
 pub fn build(
     dist: &crate::distribution::ResolvedDistribution,
@@ -312,7 +314,7 @@ pub fn build(
     // Validate the placed framework
     validate_cef_runtime(&frameworks_dir(&app_dir))?;
 
-    // CEF's licence and credits, outside the framework its signature covers
+    // CEF's license and credits go outside the framework its signature covers
     let notices = resources_dir(&app_dir).join(CEF_NOTICES_DIR);
     fs::create_dir_all(&notices)
         .with_context(|| format!("failed to create directory {}", notices.display()))?;
@@ -322,8 +324,8 @@ pub fn build(
             .with_context(|| format!("failed to copy {} to {}", src.display(), dest.display()))?;
     }
 
-    // Subprocess helpers, beside the framework. Without these macOS launches no
-    // renderer and the packaged app shows a blank window.
+    // Subprocess helpers beside the framework; without them macOS launches no
+    // renderer and the packaged app shows a blank window
     install_helpers(
         &frameworks_dir(&app_dir),
         helper,
@@ -333,7 +335,7 @@ pub fn build(
         macos,
     )?;
 
-    // Icon, before the plist so it can reference it only when present
+    // Icon before the plist so the plist references it only when present
     let icon = match &dist.metadata.icon {
         Some(icon) => install_icon(&resources_dir(&app_dir), icon)?,
         None => false,
@@ -374,9 +376,9 @@ pub fn build(
         }
     }
 
-    // Signing (optional); Entitlements are a signing input, not an app
-    // resource, so the plist is written beside the bundle and removed again
-    // rather than sealed into Contents/Resources
+    // Optional signing. Entitlements are a signing input and no app resource;
+    // their plist is written beside the bundle and removed again instead of
+    // being sealed into Contents/Resources
     if let Some(config) = sign_config {
         let entitlements = output_dir.join(format!("{app_name}.entitlements.plist"));
         let xml = macos
@@ -402,7 +404,7 @@ mod tests {
     use crate::config::MacosPackagingConfig;
     use crate::distribution::{AppMetadata, Executable, ResolvedDistribution, ResolvedResource};
 
-    /// What an empty `[macos]` declares.
+    /// Returns what an empty `[macos]` declares.
     fn settings() -> MacosSettings {
         MacosSettings::resolve(&MacosPackagingConfig::default()).unwrap()
     }
@@ -425,8 +427,8 @@ mod tests {
         fs::write(path, b"mach-o").unwrap();
     }
 
-    // Minimal CEF framework shape required by `validate_cef_runtime`, with
-    // the notices an installation carries
+    // Minimal CEF framework shape `validate_cef_runtime` requires plus the
+    // notices an installation carries
     fn framework_fixture(root: &Path) {
         fs::create_dir_all(root).unwrap();
         for notice in NOTICES {

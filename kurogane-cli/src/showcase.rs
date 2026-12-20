@@ -8,7 +8,7 @@ use crate::launch::describe_status;
 use crate::template;
 use crate::tui;
 
-/// The showcase template repository.
+/// Showcase template repository.
 const SHOWCASE_TEMPLATE_REPO: &str = "https://github.com/kurogane-rs/kurogane-showcase";
 
 pub fn run(consent: template::Consent) -> Result<()> {
@@ -19,7 +19,7 @@ pub fn run(consent: template::Consent) -> Result<()> {
     tui::step("Preparing showcase environment");
     tui::field("path", root.to_string_lossy());
 
-    // Regenerate the showcase, keeping its build directory
+    // Regenerate the showcase but keep its build directory
     tui::field("template", SHOWCASE_TEMPLATE_REPO);
     template::regenerate_project(SHOWCASE_TEMPLATE_REPO, "showcase", &root, consent)?;
 

@@ -6,26 +6,26 @@
 //! Every backend implements the following contract:
 //!
 //! - Multi-component lookups are resolved by the kernel beneath the root
-//!   handle, never by re-walking a canonicalized path.
+//!   handle and never by re-walking a canonicalized path.
 //! - Links and reparse points below the root are never traversed. Lookups
 //!   through them return [`Denial::ObjectLocation`](crate::capability::error::Denial).
 //!   Listings omit them and link entries cannot be opened, removed or renamed.
-//! - Mutations operate from a directory handle and one validated [`Name`],
+//! - Mutations operate from a directory handle and one validated [`Name`]
 //!   without re-resolving the authorized path. Windows also holds the leaf
 //!   open across the mutation; Linux and macOS find the leaf again by name.
 //!   A leaf another local process swaps in meanwhile is acted on as itself
-//!   (a link is removed or renamed, never followed).
-//! - Objects expose their kernel-reported location, which the authorization
-//!   layer re-checks against deny rules before use. A file with several
-//!   names (hard links) is located by the name it was opened through.
+//!   (a link is removed or renamed and never followed).
+//! - Objects expose their kernel-reported location. The authorization layer
+//!   re-checks it against deny rules before use. A file with several names
+//!   (hard links) is located by the name it was opened through.
 //!
-//! This module determines how objects are opened; origins, grants and deny
-//! rules are enforced by the authorization layer.
+//! This module determines how objects are opened; the authorization layer
+//! checks origins, grants and deny rules.
 //!
-//! Backends are provided for Linux (`openat2`, with `RESOLVE_BENEATH | RESOLVE_NO_SYMLINKS`),
-//! Windows (`NtCreateFile` relative to a directory handle with `OBJ_DONT_REPARSE`)
-//! and macOS (`openat` beneath the root fd with `O_NOFOLLOW_ANY`, with
-//! `fcntl(F_GETPATH)` locations).
+//! Backends are provided for Linux (`openat2` with
+//! `RESOLVE_BENEATH | RESOLVE_NO_SYMLINKS`), Windows (`NtCreateFile` relative
+//! to a directory handle with `OBJ_DONT_REPARSE`) and macOS (`openat` beneath
+//! the root fd with `O_NOFOLLOW_ANY` and `fcntl(F_GETPATH)` locations).
 //!
 //! Other platforms fail closed.
 
@@ -57,16 +57,16 @@ mod unsupported;
 #[cfg(not(any(target_os = "linux", windows, target_os = "macos")))]
 use unsupported as sys;
 
-/// How [`Dir::create_file`] treats its leaf.
+/// Mode in which [`Dir::create_file`] opens its leaf.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Create {
-    /// Create a new file; fails if the name exists.
+    /// New file. Creation fails when the name exists.
     New,
-    /// Open an existing regular file for writing, without truncating it.
+    /// Existing regular file opened for writing without truncation.
     Existing,
 }
 
-/// The kind of a directory entry.
+/// Kind of a directory entry.
 #[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum EntryKind {
@@ -112,8 +112,8 @@ impl SafeRoot {
         Ok(SafeRoot { handle, canonical })
     }
 
-    /// The kernel-reported location of the root, in the same form as
-    /// [`location`] reports objects beneath it.
+    /// Kernel-reported location of the root in the same form as [`location`]
+    /// reports objects beneath it.
     pub(crate) fn canonical(&self) -> &Path {
         &self.canonical
     }
@@ -133,7 +133,7 @@ impl SafeRoot {
         sys::open_dir(&self.handle, rel).map(Dir)
     }
 
-    /// The kernel-reported location of `object`, which was opened at `rel`.
+    /// Returns the kernel-reported location of `object` opened at `rel`.
     pub(crate) fn location_of(&self, rel: &RelPath, object: &File) -> Result<PathBuf, FsError> {
         sys::object_location(&self.handle, rel, object)
     }
@@ -170,7 +170,7 @@ impl Dir {
     }
 }
 
-/// An existing, non-link entry of a [`Dir`], held for one mutation.
+/// An existing non-link entry of a [`Dir`] held for one mutation.
 pub(crate) struct Entry<'d> {
     dir: &'d Dir,
     inner: sys::Entry,
@@ -182,7 +182,7 @@ impl Entry<'_> {
         self.kind
     }
 
-    /// The kernel-reported location of the entry.
+    /// Returns the kernel-reported location of the entry.
     pub(crate) fn location(&self) -> io::Result<PathBuf> {
         sys::entry_location(&self.dir.0, &self.inner)
     }
@@ -191,18 +191,18 @@ impl Entry<'_> {
         sys::remove(&self.dir.0, self.inner, self.kind)
     }
 
-    /// Moves the entry to `leaf` in `to`, replacing an existing entry there.
+    /// Moves the entry to `leaf` in `to`. An existing entry there is replaced.
     pub(crate) fn rename(self, to: &Dir, leaf: &Name) -> Result<(), FsError> {
         sys::rename(&self.dir.0, self.inner, &to.0, leaf)
     }
 }
 
-/// The kernel-reported location of an opened object.
+/// Returns the kernel-reported location of an opened object.
 pub(crate) fn location(file: &File) -> io::Result<PathBuf> {
     sys::location(file)
 }
 
-/// How many names (hard links) the opened object has.
+/// Returns how many names (hard links) the opened object has.
 pub(crate) fn link_count(file: &File) -> io::Result<u64> {
     sys::link_count(file)
 }

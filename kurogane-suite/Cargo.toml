@@ -20,10 +20,15 @@ tracing-subscriber = { version = "0.3", default-features = false, features = ["e
 
 sdl3 = { version = "0.20", optional = true, features = ["raw-window-handle", "build-from-source-static"] }
 glfw = { version = "0.63", optional = true, default-features = false, features = ["raw-window-handle-v0-6", "prebuilt-libs", "x11"] }
+wgpu = { version = "30", optional = true }
+kurogane-wgpu = { path = "../kurogane-wgpu", optional = true }
+kurogane-winit = { path = "../kurogane-winit", optional = true }
+pollster = { version = "0.4", optional = true }
 
 [features]
 sdl3 = ["dep:sdl3"]
 glfw = ["dep:glfw"]
+wgpu = ["dep:wgpu", "dep:kurogane-wgpu", "dep:kurogane-winit", "dep:pollster"]
 gtk3 = ["dep:gtk", "dep:gdkx11"]
 
 [target.'cfg(windows)'.dependencies]
@@ -128,6 +133,11 @@ required-features = ["sdl3"]
 name = "sdl3_offscreen"
 path = "embedding/sdl3/offscreen.rs"
 required-features = ["sdl3"]
+
+[[example]]
+name = "winit_offscreen"
+path = "winit/offscreen.rs"
+required-features = ["wgpu"]
 
 [[example]]
 name = "glfw_embedding"

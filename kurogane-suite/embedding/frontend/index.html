@@ -48,6 +48,9 @@
       <button id="ping">Call Rust</button>
       <code id="reply"></code>
     </div>
+    <div class="row">
+      <input id="secret" type="password" placeholder="Password" />
+    </div>
   </main>
   <script>
     const host = new URLSearchParams(location.search).get("host") || "a host";
@@ -90,9 +93,25 @@
 
     // Typing shows that keyboard focus reaches the browser
     const echo = document.getElementById("echo");
-    document.getElementById("text").addEventListener("input", (e) => {
+    const text = document.getElementById("text");
+    text.addEventListener("input", (e) => {
       echo.textContent = e.target.value;
       report(`typed ${e.target.value}`);
+    });
+
+    // An IME's compositions and the keys it takes show that it reaches the page
+    addEventListener("keydown", (e) => report(`key ${e.key} ${e.keyCode}`));
+    addEventListener("compositionupdate", (e) => report(`composing ${e.data}`));
+    addEventListener("compositionend", (e) => report(`composed ${e.data}`));
+
+    // AltGr and the locks a key comes with show that the host passes them on
+    const locks = (e) =>
+      ["AltGraph", "CapsLock", "NumLock"].filter((lock) => e.getModifierState(lock)).join("+") || "-";
+    addEventListener("keydown", (e) => report(`locks ${e.code} ${locks(e)}`));
+
+    // A password field turns the IME off and takes the keys as typed
+    document.getElementById("secret").addEventListener("input", (e) => {
+      report(`secret ${e.target.value}`);
     });
 
     // A command shows that IPC works inside the host

@@ -24,12 +24,12 @@ use crate::window::{Opening, PopupGeometry, open_browser_window};
 use crate::window_closing;
 
 /// A load the application made itself (CreateBrowser, LoadURL or
-/// LoadRequest) and the redirects it leads to (cef_types.h)
+/// LoadRequest) and the redirects it leads to (cef_types.h).
 const DIRECT_LOAD: TransitionType = TransitionType::DIRECT_LOAD_FLAG;
-/// Back or forward through the browser's history (cef_types.h)
+/// Back or forward through the browser's history (cef_types.h).
 const FORWARD_BACK: TransitionType = TransitionType::FORWARD_BACK_FLAG;
 
-/// Where a client's browsers draw, popups and DevTools aside.
+/// Where a client's browsers draw aside from popups and DevTools.
 #[derive(Clone)]
 pub(crate) enum Surface {
     Window,
@@ -38,8 +38,8 @@ pub(crate) enum Surface {
 }
 
 impl Surface {
-    /// How a browser of this client draws, opened by `browser_type`, a popup
-    /// when `popup`.
+    /// Returns how a browser of this client opened by `browser_type` draws.
+    /// `popup` marks a popup.
     fn rendering(&self, browser_type: BrowserType, popup: bool) -> Rendering {
         match self {
             // Popups, DevTools and Chromium's own browsers open windows
@@ -50,7 +50,7 @@ impl Surface {
         }
     }
 
-    /// The offscreen browser's state, for an offscreen client.
+    /// Offscreen browser's state of an offscreen client.
     fn offscreen(&self) -> Option<&OffscreenClient> {
         match self {
             Self::Offscreen(offscreen) => Some(offscreen),
@@ -65,17 +65,17 @@ impl Surface {
 wrap_life_span_handler! {
     pub struct KuroganeLifeSpanHandler {
         app: AppHandle,
-        // What the browsers of this client are, popups aside
+        // What the browsers of this client are aside from popups
         browser_type: BrowserType,
-        // For DevTools, the browser it inspects
+        // The browser a DevTools browser inspects
         inspects: Option<BrowserId>,
         surface: Surface,
     }
 
     impl LifeSpanHandler {
-        // Decide whether the popup opens, and save the requested geometry of
+        // Decide whether the popup opens and save the requested geometry of
         // one that does until CEF creates its window. The popup keeps its
-        // opener's client.
+        // opener's client
         fn on_before_popup(
             &self,
             browser: &mut Browser,
@@ -92,8 +92,8 @@ wrap_life_span_handler! {
             _extra_info: &mut Option<DictionaryValue>,
             _no_javascript_access: &mut i32,
         ) -> i32 {
-            // Before the geometry is saved: CEF reports no abort for a popup
-            // cancelled here
+            // Decided before the geometry is saved because CEF reports no
+            // abort for a popup canceled here
             let request = new_window_request(frame, target_url, target_disposition, user_gesture);
             match new_window::decide(&self.app, &request) {
                 // An offscreen page opens no window of its own
@@ -129,12 +129,12 @@ wrap_life_span_handler! {
             }
         }
 
-        // Every DevTools window comes through here, Chrome's command and
-        // BrowserHandle::show_devtools alike, in a window and in an embedded
-        // browser, and gets a client of its own that names the browser it
-        // inspects. One opened without a client would otherwise get CEF's
-        // default client, Kurogane's for the windows Chromium opens on its
-        // own, and register as one of those
+        // Every DevTools window comes through here (from Chrome's command or
+        // BrowserHandle::show_devtools in a window or an embedded browser).
+        // Each gets a client of its own that names the browser it inspects.
+        // One opened without a client would otherwise get CEF's default
+        // client (Kurogane's for the windows Chromium opens on its own) and
+        // register as one of those
         fn on_before_dev_tools_popup(
             &self,
             browser: &mut Browser,
@@ -155,9 +155,9 @@ wrap_life_span_handler! {
 
             // A popup has its opener's client. The BrowserView delegate
             // classifies a Views popup exactly; CEF does not promise which of
-            // the two sees it first, and the first registers it
+            // the two sees it first. The first registers it
             let (browser_type, opener) = match self.browser_type {
-                // DevTools, with the browser it inspects
+                // DevTools with the browser it inspects
                 _ if self.inspects.is_some() => (BrowserType::DevTools, self.inspects),
                 // Whatever Chromium opens on its own stays that kind
                 BrowserType::ChromeUi => (BrowserType::ChromeUi, None),
@@ -175,9 +175,9 @@ wrap_life_span_handler! {
             drop(reg);
 
             // A browser CEF was already creating when a mandatory end began
-            // (a popup decided before it, a window Chromium opened itself)
-            // closes now: none may outlive that end. Registered first, so its
-            // close is the one that ends the application
+            // (a popup decided before it or a window Chromium opened itself)
+            // closes now; none may outlive that end. It is registered first
+            // so its close is the one that ends the application
             if self.app.is_ending()
                 && let Some(host) = browser.host()
             {
@@ -186,21 +186,21 @@ wrap_life_span_handler! {
             }
         }
 
-        // CEF calls `do_close` only for Alloy-style browsers. In Kurogane, these are
+        // CEF calls `do_close` only for Alloy-style browsers. In Kurogane these are
         // browsers created with `create_child_browser` and the popups they open.
-        // For an embedded browser, CEF's default asks the host's top-level window
-        // to close. Kurogane destroys the browser's own child window instead which
-        // completes the close. A popup already lives in a top-level window created
-        // by CEF, where the default is right.
+        // For an embedded browser CEF's default asks the host's top-level window
+        // to close. Kurogane destroys the browser's own child window instead; that
+        // completes the close. A popup already lives in a top-level window CEF
+        // created; there the default is right
         //
-        // Linux keeps CEF's default, which closes the browser's X window.
+        // Linux keeps CEF's default; it closes the browser's X window
         #[cfg(any(target_os = "windows", target_os = "macos"))]
         fn do_close(&self, browser: &mut Browser) -> ::std::os::raw::c_int {
             // An offscreen browser has no window to destroy
             if browser.is_popup() != 0 || self.surface.offscreen().is_some() {
                 return 0;
             }
-            // If the task cannot be posted, fall back to CEF's default.
+            // CEF's default applies when the task cannot be posted
             crate::platform::embed::destroy_child_window_later(browser).into()
         }
 
@@ -208,11 +208,11 @@ wrap_life_span_handler! {
             debug!("on_before_close cef_id={}", browser.identifier());
 
             // The browser, its window's link and an application window's
-            // name go in one update; every way a window closes comes through
-            // here, its window still there. The guard ends with this
-            // statement, before anything below calls CEF
+            // name go in one update. Every way a window closes comes through
+            // here while its window is still there. The guard ends with this
+            // statement before anything below calls CEF
             let closed = self.app.registry().browser_closed(browser);
-            // Its frames end and its host hears of it, registered or not
+            // Its frames end and its host hears of it whether registered or not
             if let Some(offscreen) = self.surface.offscreen() {
                 offscreen.closed();
             }
@@ -227,7 +227,7 @@ wrap_life_span_handler! {
             for waiting in closed.entry.file_dialogs.take_all() {
                 waiting.cancel();
             }
-            // Released outside the lock, since CEF reports a waiting
+            // Released outside the lock because CEF reports a waiting
             // download's cancel the moment its callback goes
             drop(closed.entry);
 
@@ -256,7 +256,8 @@ wrap_life_span_handler! {
 }
 
 /// Sends the cursor CEF names to the host of an offscreen browser. Returns
-/// whether it is handled, which keeps CEF from setting it on a window.
+/// whether it is handled; a handled cursor keeps CEF from setting it on a
+/// window.
 fn offscreen_cursor(
     offscreen: Option<&OffscreenClient>,
     kind: CursorType,
@@ -269,12 +270,13 @@ fn offscreen_cursor(
     1
 }
 
-/// Whether `transition` carries the qualifier `flag`.
+/// Returns whether `transition` carries the qualifier `flag`.
 fn has_qualifier(transition: TransitionType, flag: TransitionType) -> bool {
     transition.get_raw() & flag.get_raw() != 0
 }
 
-/// A page's request, made in `frame`, for a window showing `target_url`.
+/// Returns the request a page in `frame` makes for a window showing
+/// `target_url`.
 fn new_window_request(
     frame: &Frame,
     target_url: Option<&CefString>,
@@ -291,7 +293,7 @@ fn new_window_request(
 }
 
 /// Returns the kind of window a page asked for with `disposition`. Chromium's
-/// other ways to a tab (a singleton tab, switching to one) are tabs. An
+/// other ways to a tab (a singleton tab or switching to one) are tabs. An
 /// off-the-record window is a window.
 fn new_window_kind(disposition: WindowOpenDisposition) -> NewWindowKind {
     if disposition == WindowOpenDisposition::NEW_POPUP {
@@ -329,6 +331,7 @@ fn opens_new_window(disposition: WindowOpenDisposition) -> bool {
 wrap_request_handler! {
     pub struct KuroganeRequestHandler {
         app: AppHandle,
+        offscreen: bool,
     }
 
     impl RequestHandler {
@@ -348,7 +351,7 @@ wrap_request_handler! {
                 frame.is_main(),
                 transition.get_raw()
             );
-            // Frames inside a page are not guarded: the ACL keeps another
+            // Frames inside a page are not guarded; the ACL keeps another
             // origin's frame from the bridge
             if frame.is_main() == 0 {
                 return 0;
@@ -407,16 +410,16 @@ wrap_request_handler! {
             }
         }
 
-        // A link opened in a new tab or window comes here, never to
-        // OnBeforePopup. Unanswered, Chromium opens it in a tabbed browser
+        // A link opened in a new tab or window comes here and never to
+        // OnBeforePopup. Chromium opens an unanswered one in a tabbed browser
         // window of its own (Chrome style) or in the source browser itself
-        // (Alloy style). Kurogane decides it as it decides a popup, and
-        // Chromium opens nothing: an allowed page gets an application window
-        // of its own, as create_window makes, with no opener, as a new tab
-        // has none
+        // (Alloy style). Kurogane decides it as it decides a popup and
+        // Chromium opens nothing. An allowed page gets an application window
+        // of its own like the ones create_window makes. It has no opener just
+        // as a new tab has none
         fn on_open_urlfrom_tab(
             &self,
-            _browser: &mut Browser,
+            browser: &mut Browser,
             frame: &mut Frame,
             target_url: &CefString,
             target_disposition: WindowOpenDisposition,
@@ -427,7 +430,14 @@ wrap_request_handler! {
             }
             let request = new_window_request(frame, Some(target_url), target_disposition, user_gesture);
             match new_window::decide(&self.app, &request) {
-                // A window of the application's own, as create_window's
+                // An offscreen page opens no window of its own
+                Outcome::Open if self.offscreen => {
+                    debug!(
+                        "refused a new window of offscreen browser cef_id={}",
+                        browser.identifier()
+                    );
+                }
+                // A window of the application's own like create_window's
                 // with no options
                 Outcome::Open => {
                     let opening = Opening::Application(crate::WindowOptions::new());
@@ -447,8 +457,8 @@ wrap_request_handler! {
 // KEYBOARD HANDLER
 //
 // tanso types the platform's own event differently on each platform. Its
-// macro takes no attribute on a parameter, so the handler is written once
-// per platform around one body
+// macro takes no attribute on a parameter; the handler is written once per
+// platform around one body
 #[cfg(target_os = "windows")]
 wrap_keyboard_handler! {
     pub struct KuroganeKeyboardHandler {
@@ -535,7 +545,7 @@ wrap_keyboard_handler! {
 
 /// Owner of the browser a key went to.
 enum KeyTarget {
-    /// Chromium's own browser (DevTools, a window it restored). Its keys are
+    /// Chromium's own browser (DevTools or a window it restored). Its keys are
     /// Chromium's.
     Chromium,
     /// Application's browser in a window of Chromium's (Chrome style).
@@ -607,9 +617,9 @@ fn pre_key_event(
     answer_key(route, is_keyboard_shortcut)
 }
 
-/// Runs the action of a key the page let through, Kurogane's shortcut in a
-/// window of Chromium's (crate::shortcuts) or an offscreen browser's editing
-/// key on macOS.
+/// Runs the action of a key the page let through. That is Kurogane's
+/// shortcut in a window of Chromium's (crate::shortcuts) or a macOS
+/// offscreen browser's editing key.
 fn key_event(app: &AppHandle, browser: &Browser, event: &KeyEvent) -> i32 {
     if event.type_ != KeyEventType::RAWKEYDOWN {
         return 0;
@@ -673,7 +683,7 @@ wrap_download_handler! {
     }
 
     impl DownloadHandler {
-        // CEF's own answer, which leaves the decision to OnBeforeDownload;
+        // CEF's own answer leaving the decision to OnBeforeDownload;
         // tanso's default 0 would cancel every download
         fn can_download(
             &self,
@@ -685,8 +695,8 @@ wrap_download_handler! {
         }
 
         // Where the file goes (crate::downloads). Returning 0 would let
-        // Chromium save it silently into the Downloads folder, so every
-        // path answers 1
+        // Chromium save it silently into the Downloads folder; every path
+        // answers 1
         fn on_before_download(
             &self,
             browser: &mut Browser,
@@ -698,7 +708,7 @@ wrap_download_handler! {
                 .main_frame()
                 .map(|frame| CefString::from(&frame.url()).to_string())
                 .unwrap_or_default();
-            // The guard ends with the call, before the hook runs
+            // The guard ends with the call before the hook runs
             let (id, ask) = app_browser(&self.app, browser);
             let request = DownloadRequest::new(
                 CefString::from(&item.url()).to_string(),
@@ -709,7 +719,7 @@ wrap_download_handler! {
             );
             match downloads::decide(&self.app, &request, ask) {
                 // One dialog per browser at a time (downloads::Downloads);
-                // the guard ends with the statement, before CEF is called
+                // the guard ends with the statement before CEF is called
                 Answer::Prompt => {
                     let prompt = SavePrompt {
                         proceed: callback.clone(),
@@ -730,9 +740,10 @@ wrap_download_handler! {
                     let path = CefString::from(path.to_string_lossy().as_ref());
                     callback.cont(Some(&path), 0);
                 }
-                // Never continued, so nothing is written to its place; CEF
-                // would keep it pending, and its next update cancels it (a
-                // browser never registered keeps it pending until it closes)
+                // Nothing is written to its place because it is never
+                // continued. CEF would keep it pending; its next update
+                // cancels it (a browser never registered keeps it pending
+                // until it closes)
                 Answer::Refuse => {
                     if let Some(id) = id
                         && let Some(state) = self.app.registry().browsers.get_mut(id)
@@ -761,8 +772,8 @@ wrap_download_handler! {
             );
             let cancelled = item.is_canceled() != 0;
             let ended = cancelled || item.is_complete() != 0 || item.is_interrupted() != 0;
-            // A refused download is cancelled; one asking the user keeps
-            // what cancels it, should the user dismiss its dialog
+            // A refused download is canceled; one asking the user keeps what
+            // cancels it in case the user dismisses its dialog
             // (downloads::Downloads). The guard ends with the block
             let cancel = {
                 let mut reg = self.app.registry();
@@ -780,8 +791,8 @@ wrap_download_handler! {
 }
 
 /// Asks the user where to save download `id` of `browser` with a Save As
-/// dialog Kurogane opens itself (downloads::Downloads says why not CEF's), the
-/// suggested name and its extension filled in.
+/// dialog Kurogane opens itself (downloads::Downloads says why not CEF's).
+/// The dialog has the suggested name and its extension filled in.
 fn ask_where(
     app: &AppHandle,
     browser: &Browser,
@@ -815,8 +826,8 @@ fn ask_where(
     );
 }
 
-/// The document `browser` shows, by its main frame, which a navigation to
-/// another document replaces.
+/// Returns the document `browser` shows by its main frame. A navigation to
+/// another document replaces it.
 fn page_of(browser: &Browser) -> String {
     browser
         .main_frame()
@@ -824,10 +835,10 @@ fn page_of(browser: &Browser) -> String {
         .unwrap_or_default()
 }
 
-/// Acts on the answer to the dialog of download `id`, `saved` when it named
-/// a place. A dismissal cancels the download. The browser's next waiting
-/// download then asks. The guard ends with the statement, before CEF is
-/// called.
+/// Acts on the answer to the dialog of download `id`. `saved` says whether
+/// it named a place. A dismissal cancels the download. The browser's next
+/// waiting download then asks. The guard ends with the statement before CEF
+/// is called.
 fn answered(app: &AppHandle, browser_id: Option<BrowserId>, id: u32, saved: bool) {
     let (cancel, next) = browser_id
         .and_then(|browser_id| {
@@ -857,10 +868,10 @@ wrap_run_file_dialog_callback! {
     }
 
     impl RunFileDialogCallback {
-        // The place the user chose, without CEF's own dialog
+        // The place the user chose without CEF's own dialog
         fn on_file_dialog_dismissed(&self, file_paths: Option<&mut CefStringList>) {
             let chosen = file_paths.and_then(|paths| {
-                // A borrowed list, which the copy does not free
+                // A borrowed list the copy does not free
                 let paths: *mut sys::_cef_string_list_t = paths.into();
                 CefStringList::from(paths).into_iter().next()
             });
@@ -869,9 +880,9 @@ wrap_run_file_dialog_callback! {
                 answered(&self.app, self.browser_id, self.download, true);
                 return;
             }
-            // Chromium drops a dialog's answer, a chosen place too, once the
-            // document it opened over is replaced: then the user is asked
-            // again rather than the download cancelled. The guard ends with
+            // Chromium drops a dialog's answer (a chosen place too) once the
+            // document it opened over is replaced. The user is then asked
+            // again rather than the download canceled. The guard ends with
             // the statement
             let browser = self
                 .browser_id
@@ -900,10 +911,10 @@ wrap_permission_handler! {
     }
 
     impl PermissionHandler {
-        // Chromium's prompt: for multiple downloads the download policy's
-        // (crate::downloads), every other the application's
-        // (crate::permissions). Every prompt is answered: returning 0 would
-        // show Chromium's own prompt in a window and leave the request
+        // Chromium's prompt. The download policy answers one for multiple
+        // downloads (crate::downloads); the application answers every other
+        // (crate::permissions). Every prompt is answered because returning 0
+        // would show Chromium's own prompt in a window and leave the request
         // pending forever in an embedded browser
         fn on_show_permission_prompt(
             &self,
@@ -941,7 +952,7 @@ wrap_permission_handler! {
         }
 
         // A camera, a microphone or the screen (crate::permissions). Every
-        // request is answered, as every prompt is
+        // request is answered as every prompt is
         fn on_request_media_access_permission(
             &self,
             browser: &mut Browser,
@@ -973,8 +984,8 @@ wrap_permission_handler! {
             1
         }
 
-        // Chromium took its prompt down: answered, or gone with its page,
-        // when a request waiting for the application's answer goes too
+        // Chromium took its prompt down (answered or gone with its page); a
+        // request waiting for the application's answer goes too
         fn on_dismiss_permission_prompt(
             &self,
             browser: &mut Browser,
@@ -1019,8 +1030,8 @@ wrap_context_menu_handler! {
     }
 
     impl ContextMenuHandler {
-        // Kurogane's menu replaces Chromium's (crate::context_menu), in the
-        // application's browsers; DevTools' keep their own
+        // Kurogane's menu replaces Chromium's in the application's browsers
+        // (crate::context_menu); DevTools' keep their own
         fn on_before_context_menu(
             &self,
             browser: &mut Browser,
@@ -1120,11 +1131,11 @@ wrap_load_handler! {
 //
 // DISPLAY HANDLER
 //
-// Every other method keeps CEF's default, which tanso's defaults return
+// Every other method keeps CEF's default as tanso's defaults return it
 wrap_display_handler! {
     pub struct KuroganeDisplayHandler {
         app: AppHandle,
-        // The host of an offscreen browser, which shows its cursor and tooltip
+        // The host of an offscreen browser showing its cursor and tooltip
         offscreen: Option<OffscreenClient>,
     }
 
@@ -1171,16 +1182,16 @@ wrap_display_handler! {
             offscreen_cursor(self.offscreen.as_ref(), type_, custom_cursor_info)
         }
 
-        // A window takes its page's title, as a browser tab does, unless the
+        // A window takes its page's title as a browser tab does unless the
         // application's options fixed one (crate::window). CEF never titles
         // a Views window by itself
         fn on_title_change(&self, browser: &mut Browser, title: Option<&CefString>) {
             let Some(title) = title else {
                 return;
             };
-            // The guard ends with the block, before the window is titled
-            // and the application told. Every window follows its page,
-            // DevTools' too; the application hears of its own browsers
+            // The guard ends with the block before the window is titled and
+            // the application told. Every window follows its page including
+            // DevTools'; the application hears of its own browsers
             let (window, change) = {
                 let reg = self.app.registry();
                 let window = reg
@@ -1224,7 +1235,7 @@ wrap_display_handler! {
 //
 // A page's file chooser asks the application's hook (crate::file_dialog).
 // Kurogane's own Save As for a download, DevTools' and Chromium's own
-// browsers' dialogs keep CEF's default.
+// browsers' dialogs keep CEF's default
 wrap_dialog_handler! {
     pub struct KuroganeDialogHandler {
         app: AppHandle,
@@ -1245,14 +1256,14 @@ wrap_dialog_handler! {
             let Some(kind) = FileDialogKind::from_cef(mode) else {
                 return 0;
             };
-            // The guard ends with the block, before the hook runs
+            // The guard ends with the block before the hook runs
             let id = {
                 let reg = self.app.registry();
                 let Some((id, _)) = application_browser(&reg, browser) else {
                     return 0;
                 };
-                // One Save As at a time is open per browser: while a
-                // download's is, a Save dialog is that one
+                // One Save As at a time is open per browser; a Save dialog
+                // while a download's is open is that one
                 let saving = reg
                     .browsers
                     .get(id)
@@ -1298,7 +1309,7 @@ wrap_dialog_handler! {
 // DRAGS
 //
 // A drag from another application asks the application's hook as it enters
-// (crate::drag). DevTools' and Chromium's own browsers' drags go on.
+// (crate::drag). DevTools' and Chromium's own browsers' drags go on
 wrap_drag_handler! {
     pub struct KuroganeDragHandler {
         app: AppHandle,
@@ -1311,7 +1322,7 @@ wrap_drag_handler! {
             data: &mut DragData,
             _mask: DragOperationsMask,
         ) -> ::std::os::raw::c_int {
-            // The guard ends with the statement, before the hook runs
+            // The guard ends with the statement before the hook runs
             let Some((id, _)) = application_browser(&self.app.registry(), browser) else {
                 return 0;
             };
@@ -1339,7 +1350,7 @@ wrap_drag_handler! {
 }
 
 /// Returns the id and window of `browser` when it is a registered browser
-/// of the application's, neither DevTools nor one of Chromium's own.
+/// of the application's rather than DevTools or one of Chromium's own.
 fn application_browser(
     reg: &crate::registry::Registry,
     browser: &Browser,
@@ -1356,7 +1367,7 @@ fn application_browser(
 // JS DIALOGS
 //
 // A page's beforeunload cannot hold an end no page may cancel. Every other
-// dialog keeps CEF's default.
+// dialog keeps CEF's default
 wrap_jsdialog_handler! {
     pub struct KuroganeJsdialogHandler {
         app: AppHandle,
@@ -1390,9 +1401,9 @@ wrap_jsdialog_handler! {
 wrap_client! {
     pub struct KuroganeClient {
         app: AppHandle,
-        // What the browsers of this client are, popups aside
+        // What the browsers of this client are aside from popups
         browser_type: BrowserType,
-        // For DevTools, the browser it inspects (on_before_dev_tools_popup)
+        // The browser a DevTools browser inspects (on_before_dev_tools_popup)
         inspects: Option<BrowserId>,
         surface: Surface,
     }
@@ -1406,7 +1417,7 @@ wrap_client! {
             Some(KuroganeDisplayHandler::new(self.app.clone(), self.surface.offscreen().cloned()))
         }
 
-        // Only for an offscreen browser, which CEF asks on every paint
+        // Only for an offscreen browser whose handler CEF asks on every paint
         fn render_handler(&self) -> Option<RenderHandler> {
             self.surface.offscreen().map(OffscreenClient::render_handler)
         }
@@ -1453,10 +1464,13 @@ wrap_client! {
             Some(KuroganeKeyboardHandler::new(self.app.clone()))
         }
 
-        // Only OnOpenURLFromTab is answered; every other method keeps CEF's
-        // default, which tanso's defaults return
+        // Only OnBeforeBrowse and OnOpenURLFromTab are answered; every other
+        // method keeps CEF's default as tanso's defaults return it
         fn request_handler(&self) -> Option<RequestHandler> {
-            Some(KuroganeRequestHandler::new(self.app.clone()))
+            Some(KuroganeRequestHandler::new(
+                self.app.clone(),
+                self.surface.offscreen().is_some(),
+            ))
         }
 
         fn life_span_handler(&self) -> Option<LifeSpanHandler> {
@@ -1487,11 +1501,11 @@ wrap_client! {
             }));
             match handled {
                 Ok(true) => 1,
-                // Not IPC: a document's opacity, which IPC's own messages
-                // carry with them, so their path never comes here
+                // Not IPC. A document's opacity comes here; IPC's own
+                // messages carry it with them so their path never does
                 Ok(false) => {
                     (context_menu::opaque_document(&self.app, browser, frame, msg)
-                        || self.focused_field(msg)) as i32
+                        || self.focused_field(browser, frame, msg)) as i32
                 }
                 Err(_) => {
                     debug!("[IPC Browser] dispatch panicked; message dropped");
@@ -1503,12 +1517,14 @@ wrap_client! {
 }
 
 impl KuroganeClient {
-    /// Takes a renderer's focused-field report `message` for an offscreen
-    /// browser's events; another browser hears nothing of it. Returns
-    /// whether `message` was one.
-    fn focused_field(&self, message: &ProcessMessage) -> bool {
+    /// Takes the focused-field report `message` of `frame` in `browser` for
+    /// an offscreen browser's events; another browser hears nothing of it.
+    /// Returns whether `message` was one.
+    fn focused_field(&self, browser: &Browser, frame: &Frame, message: &ProcessMessage) -> bool {
         match &self.surface {
-            Surface::Offscreen(offscreen) => crate::offscreen::field::take(offscreen, message),
+            Surface::Offscreen(offscreen) => {
+                crate::offscreen::field::take(offscreen, browser, frame, message)
+            }
             _ => crate::offscreen::field::is_report(message),
         }
     }

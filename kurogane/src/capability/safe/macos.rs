@@ -2,25 +2,25 @@
 //!
 //! macOS has no `openat2`. Resolution therefore opens each validated
 //! relative path beneath the root fd with `O_NOFOLLOW_ANY` (macOS 11+).
-//! Unlike `O_NOFOLLOW`, which applies only to the final component,
-//! `O_NOFOLLOW_ANY` rejects a symlink at any path component. A path cannot
-//! leave the root. Validated names contain neither `..` nor separators and
-//! resolution never follows a symlink.
+//! `O_NOFOLLOW` applies only to the final component; `O_NOFOLLOW_ANY`
+//! rejects a symlink at any path component. A path cannot leave the root.
+//! Validated names contain neither `..` nor separators and resolution never
+//! follows a symlink.
 //!
-//! A symlink at any component, including the final one, fails with `ELOOP`.
-//! This is a confinement failure (`Denial::ObjectLocation`), not an I/O
-//! error. Object locations come from `fcntl(F_GETPATH)`, which returns the
-//! canonical on-disk path while preserving case and normalization. The
+//! A symlink at any component (the final one included) fails with `ELOOP`.
+//! This is a confinement failure (`Denial::ObjectLocation`) and not an I/O
+//! error. Object locations come from `fcntl(F_GETPATH)`. It returns the
+//! canonical on-disk path and preserves case and normalization. The
 //! authorization layer re-checks that path against the deny rules. This is
 //! the macOS equivalent of the Linux `/proc/self/fd` and Windows
 //! `GetFinalPathNameByHandleW` re-checks. It keeps case-insensitive aliases
 //! on the default APFS/HFS+ volumes from bypassing the check.
 //!
 //! A file may have several names through hard links. `F_GETPATH` reports the
-//! name used by the most recent kernel lookup, which may be outside the root.
-//! Such a file is therefore located by the path used to open it, as on Linux
-//! and Windows; the parent directory's location plus the leaf, after
-//! `fstatat` confirms that the leaf still names the same file.
+//! name the most recent kernel lookup used. That name may be outside the
+//! root. Such a file is therefore located by the path used to open it as on
+//! Linux and Windows. That path is the parent directory's location plus the
+//! leaf once `fstatat` confirms the leaf still names the same file.
 //!
 //! A volume mounted beneath the root is treated the same as a link. macOS
 //! resolution cannot restrict lookup to a device boundary. Every opened
@@ -29,12 +29,12 @@
 //! (`Denial::ObjectLocation`) or omitted.
 //!
 //! Reads and writes to existing files require a regular file and use
-//! `O_NONBLOCK`, preventing a FIFO from blocking the worker during `open`.
-//! Leaf mutations use `mkdirat` / `unlinkat` / `renameat` on the parent fd,
-//! keeping the operation within the authorized directory. The leaf is looked
+//! `O_NONBLOCK` to keep a FIFO from blocking the worker during `open`.
+//! Leaf mutations use `mkdirat`, `unlinkat` and `renameat` on the parent fd
+//! to keep the operation within the authorized directory. The leaf is looked
 //! up by name again at the point of mutation. Another local process may
 //! replace it between the checks and the operation; a link placed there is
-//! removed or renamed as the link itself, never followed.
+//! removed or renamed as the link itself and never followed.
 //!
 //! `O_NOFOLLOW_ANY` requires macOS 11 (Darwin 20). Older kernels ignore the
 //! flag and roots cannot be opened there.
@@ -55,11 +55,11 @@ use super::{Create, DirEntry, EntryKind};
 use crate::capability::error::{Denial, FsError};
 use crate::capability::path::{Name, RelPath};
 
-/// `O_NOFOLLOW_ANY` (`<sys/fcntl.h>`, macOS 11+) fails an open if *any*
-/// component of the path is a symlink, not just the final one. Plain
+/// `O_NOFOLLOW_ANY` (`<sys/fcntl.h>`, macOS 11+). It fails an open when *any*
+/// component of the path is a symlink and not just the final one. Plain
 /// `O_NOFOLLOW` only covers the final component; an interior directory
 /// symlink would be followed and could leave the root. `libc` does not always
-/// export the flag. It is defined here.
+/// export the flag; it is defined here.
 const O_NOFOLLOW_ANY: c_int = 0x2000_0000;
 
 /// An entry held for removal or renaming by its name within the parent fd.
@@ -67,11 +67,11 @@ pub(crate) struct Entry {
     leaf: Name,
 }
 
-/// A directory stream from `fdopendir`, closed on drop.
+/// A directory stream from `fdopendir` that closes on drop.
 struct DirStream(NonNull<libc::DIR>);
 
 impl DirStream {
-    /// Opens a stream over a duplicate of `dir`, which stays open.
+    /// Opens a stream over a duplicate of `dir`; `dir` stays open.
     fn over(dir: &File) -> io::Result<Self> {
         let fd = dir.as_fd().try_clone_to_owned()?.into_raw_fd();
         // SAFETY: `fd` is an owned directory descriptor; on success the
@@ -81,7 +81,7 @@ impl DirStream {
             Some(stream) => Ok(Self(stream)),
             None => {
                 let err = io::Error::last_os_error();
-                // SAFETY: fdopendir failed, so `fd` is still ours to close
+                // SAFETY: a failed fdopendir leaves `fd` ours to close
                 drop(unsafe { OwnedFd::from_raw_fd(fd) });
                 Err(err)
             }
@@ -91,7 +91,7 @@ impl DirStream {
 
 impl Drop for DirStream {
     fn drop(&mut self) {
-        // SAFETY: the stream is live and is closed exactly once, here
+        // SAFETY: the stream is live and closes exactly once here
         unsafe { libc::closedir(self.0.as_ptr()) };
     }
 }
@@ -109,15 +109,15 @@ pub(super) fn open_root(path: &Path) -> io::Result<File> {
         .open(path)
 }
 
-/// Whether the kernel is Darwin 20 (macOS 11) or later, which knows
-/// `O_NOFOLLOW_ANY`.
+/// Returns whether the kernel is Darwin 20 (macOS 11) or later. Those
+/// kernels know `O_NOFOLLOW_ANY`.
 fn kernel_has_nofollow_any() -> bool {
     let mut uts = MaybeUninit::<libc::utsname>::zeroed();
     // SAFETY: `uts` is writable storage for one `struct utsname`
     if unsafe { libc::uname(uts.as_mut_ptr()) } != 0 {
         return false;
     }
-    // SAFETY: uname succeeded, so `release` holds a NUL-terminated string
+    // SAFETY: a successful uname left a NUL-terminated string in `release`
     let release = unsafe { CStr::from_ptr(uts.assume_init_ref().release.as_ptr()) };
     release
         .to_str()
@@ -133,11 +133,11 @@ fn stat(fd: RawFd) -> io::Result<libc::stat> {
     if unsafe { libc::fstat(fd, st.as_mut_ptr()) } < 0 {
         return Err(io::Error::last_os_error());
     }
-    // SAFETY: fstat succeeded, so it initialized `st`
+    // SAFETY: a successful fstat initialized `st`
     Ok(unsafe { st.assume_init() })
 }
 
-/// The device `fd` lives on.
+/// Returns the device `fd` lives on.
 fn device(fd: RawFd) -> io::Result<libc::dev_t> {
     Ok(stat(fd)?.st_dev)
 }
@@ -153,7 +153,7 @@ fn same_volume(anchor: RawFd, fd: RawFd) -> Result<(), FsError> {
 }
 
 pub(super) fn location(file: &File) -> io::Result<PathBuf> {
-    // F_GETPATH writes the path into a caller buffer of at least PATH_MAX.
+    // F_GETPATH writes the path into a caller buffer of at least PATH_MAX
     let mut buf = [0u8; libc::PATH_MAX as usize];
     // SAFETY: `buf` is writable for PATH_MAX bytes and the fd is open for the
     // duration of the call
@@ -165,9 +165,9 @@ pub(super) fn location(file: &File) -> io::Result<PathBuf> {
     Ok(PathBuf::from(OsStr::from_bytes(&buf[..len])))
 }
 
-/// The location of `object`, opened at `rel` beneath `root`. A file with
-/// several names is located through its parent (see the module
-/// documentation); directories keep `F_GETPATH`, as their link counts count
+/// Returns the location of `object` opened at `rel` beneath `root`. A file
+/// with several names is located through its parent (see the module
+/// documentation). Directories keep `F_GETPATH` since their link counts count
 /// subdirectories rather than names.
 pub(super) fn object_location(
     root: &File,
@@ -202,9 +202,9 @@ pub(super) fn open_file(root: &File, rel: &RelPath) -> Result<File, FsError> {
 }
 
 pub(super) fn probe(root: &File, rel: &RelPath) -> Result<File, FsError> {
-    // O_NOFOLLOW_ANY (added by `lookup`) turns a symlink at any component,
-    // the final one included, into ELOOP, i.e. a denial; O_NONBLOCK keeps a
-    // FIFO from blocking.
+    // O_NOFOLLOW_ANY (added by `lookup`) turns a symlink at any component
+    // into ELOOP (a denial); that includes the final component. O_NONBLOCK
+    // keeps a FIFO from blocking
     let fd = lookup(root, rel, libc::O_RDONLY | libc::O_NONBLOCK)?;
     Ok(File::from(fd))
 }
@@ -252,7 +252,7 @@ pub(super) fn entries(dir: &File) -> io::Result<Vec<DirEntry>> {
             // mounted volume's device
             libc::DT_DIR | libc::DT_UNKNOWN => match stat_entry(dir.as_raw_fd(), &c_bytes(&name)) {
                 Ok((dev, Some(kind))) if dev == here => kind,
-                // A link, or a volume mounted here
+                // A link or a volume mounted here
                 Ok(_) => continue,
                 // An entry that vanished since it was listed
                 Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
@@ -270,7 +270,7 @@ pub(super) fn create_file(dir: &File, leaf: &Name, mode: Create) -> Result<File,
         Create::New => (libc::O_WRONLY | libc::O_CREAT | libc::O_EXCL, 0o644),
         Create::Existing => (libc::O_WRONLY | libc::O_NONBLOCK, 0),
     };
-    // Never with O_NOFOLLOW, which XNU rejects alongside it (see `lookup`)
+    // Never with O_NOFOLLOW; XNU rejects the pair (see `lookup`)
     let fd = openat(dir.as_raw_fd(), &name, flags | O_NOFOLLOW_ANY, perm)?;
     same_volume(dir.as_raw_fd(), fd.as_raw_fd())?;
     match mode {
@@ -291,7 +291,7 @@ pub(super) fn open_entry(dir: &File, leaf: &Name) -> Result<(Entry, EntryKind), 
         (dev, Some(kind)) if dev == device(dir.as_raw_fd())? => {
             Ok((Entry { leaf: leaf.clone() }, kind))
         }
-        // A link, or a volume mounted at the leaf
+        // A link or a volume mounted at the leaf
         _ => Err(FsError::PathDenied(Denial::ObjectLocation)),
     }
 }
@@ -330,9 +330,9 @@ pub(super) fn rename(dir: &File, entry: Entry, to: &File, leaf: &Name) -> Result
 /// Opens `rel` beneath the root fd in one syscall. `O_NOFOLLOW_ANY` refuses a
 /// symlink met at *any* component (POSIX `O_NOFOLLOW` covers only the final
 /// one; an interior directory symlink would otherwise be followed straight
-/// out of the root). With no symlink traversed and no `..` in the validated
-/// names, resolution from the root fd cannot leave the root. A symlink is
-/// `ELOOP`, a confinement verdict.
+/// out of the root). Resolution from the root fd cannot leave the root with
+/// no symlink traversed and no `..` in the validated names. A symlink is
+/// `ELOOP` (a confinement verdict).
 ///
 /// `O_NOFOLLOW_ANY` covers the final component too and must be passed alone.
 /// XNU's `vn_open_auth` answers `EINVAL` when it is combined with
@@ -353,9 +353,10 @@ fn openat(dirfd: RawFd, name: &CStr, flags: c_int, mode: mode_t) -> Result<Owned
     Ok(unsafe { OwnedFd::from_raw_fd(rc) })
 }
 
-/// `ELOOP` means a symlink was met (`O_NOFOLLOW_ANY` / `O_NOFOLLOW`). That is
-/// a confinement verdict, not an I/O error. (Mount points are caught by the
-/// device checks; macOS resolution itself never reports them.)
+/// Returns the lookup failure `err` as an `FsError`. `ELOOP` means a symlink
+/// was met (`O_NOFOLLOW_ANY` or `O_NOFOLLOW`). That is a confinement verdict
+/// rather than an I/O error. The device checks catch mount points; macOS
+/// resolution itself never reports them.
 fn lookup_error(err: io::Error) -> FsError {
     match err.raw_os_error() {
         Some(libc::ELOOP) => FsError::PathDenied(Denial::ObjectLocation),
@@ -363,7 +364,7 @@ fn lookup_error(err: io::Error) -> FsError {
     }
 }
 
-/// Requires a regular file, then clears the `O_NONBLOCK` that only kept `open`
+/// Requires a regular file and clears the `O_NONBLOCK` that only kept `open`
 /// from waiting on a FIFO.
 fn regular(file: File) -> Result<File, FsError> {
     let file_type = file.metadata()?.file_type();
@@ -373,7 +374,8 @@ fn regular(file: File) -> Result<File, FsError> {
     if !file_type.is_file() {
         return Err(io::Error::new(io::ErrorKind::InvalidInput, "not a regular file").into());
     }
-    // SAFETY: fcntl on a descriptor we own, with integer arguments only
+    // SAFETY: `file` owns an open descriptor and fcntl takes only integer
+    // arguments here
     let flags = unsafe { libc::fcntl(file.as_raw_fd(), libc::F_GETFL) };
     check(flags)?;
     // SAFETY: as above
@@ -382,7 +384,7 @@ fn regular(file: File) -> Result<File, FsError> {
     Ok(file)
 }
 
-/// `name` in `dirfd`, without following it.
+/// Returns the stat of `name` in `dirfd` without following it.
 fn stat_at(dirfd: RawFd, name: &CStr) -> io::Result<libc::stat> {
     let mut st = MaybeUninit::<libc::stat>::uninit();
     // SAFETY: `name` is NUL-terminated and `st` is writable storage for one stat
@@ -397,12 +399,13 @@ fn stat_at(dirfd: RawFd, name: &CStr) -> io::Result<libc::stat> {
     if rc < 0 {
         return Err(io::Error::last_os_error());
     }
-    // SAFETY: fstatat returned success, so it initialized `st`
+    // SAFETY: a successful fstatat initialized `st`
     Ok(unsafe { st.assume_init() })
 }
 
-/// The device and kind of `name` in `dirfd` without following it; the kind
-/// is `None` for a link. A mount point reports the mounted volume's device.
+/// Returns the device and kind of `name` in `dirfd` without following it; the
+/// kind is `None` for a link. A mount point reports the mounted volume's
+/// device.
 fn stat_entry(dirfd: RawFd, name: &CStr) -> io::Result<(libc::dev_t, Option<EntryKind>)> {
     let st = stat_at(dirfd, name)?;
     let mode = st.st_mode as u32 & libc::S_IFMT as u32;
@@ -479,8 +482,8 @@ mod tests {
         symlink(outside.path(), d.path().join("escape")).unwrap();
         let root = open_root(d.path()).unwrap();
 
-        // A trailing-component link, an interior link, and an escape link are
-        // all refused; the real files still open.
+        // A trailing-component link, an interior link and an escape link are
+        // all refused; the real files still open
         for path in ["file_link", "dir_link/inner.txt", "escape/secret.txt"] {
             assert!(
                 matches!(
@@ -497,7 +500,7 @@ mod tests {
             Err(FsError::PathDenied(Denial::ObjectLocation))
         ));
 
-        // Listings omit the links.
+        // Listings omit the links
         let dir = open_dir(&root, &RelPath::default()).unwrap();
         let names: Vec<_> = entries(&dir)
             .unwrap()
@@ -566,7 +569,7 @@ mod tests {
     fn a_file_with_several_names_moved_off_its_name_fails_closed() {
         let d = tempfile::tempdir().unwrap();
         std::fs::write(d.path().join("linked.txt"), b"old").unwrap();
-        // Two more names, so it still has several once one is replaced
+        // Two more names leave it with several once one is replaced
         for name in ["second.txt", "third.txt"] {
             std::fs::hard_link(d.path().join("linked.txt"), d.path().join(name)).unwrap();
         }

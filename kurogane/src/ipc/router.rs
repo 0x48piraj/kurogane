@@ -1,9 +1,8 @@
-//! IPC message router
+//! IPC message router.
 //!
 //! Central dispatch layer for all IPC messages between browser and renderer.
 //! Owns the per-subsystem handler maps, the ACL and the documents messages
-//! come from. Applies the ACL once, here, before any subsystem sees a
-//! message.
+//! come from. Applies the ACL once here before any subsystem sees a message.
 
 use std::sync::Arc;
 
@@ -32,21 +31,21 @@ pub struct IpcRouter {
     documents: Documents,
 }
 
-/// The ACL's answer for one incoming message.
+/// ACL's answer for one incoming message.
 #[derive(Debug, PartialEq, Eq)]
 enum Verdict<'p> {
     Pass,
-    /// A command invocation or stream open of this name, refused.
+    /// Refused command invocation or stream open of this name.
     RefuseName(&'p str),
-    /// A subscription to this event, refused.
+    /// Refused subscription to this event.
     RefuseEvent(&'p str),
 }
 
 /// What a message opens. The sender of a command invocation, a stream or an
 /// event subscription waits for an answer (the invocation's promise,
-/// `openStream`'s promise, the subscription's `onError`). Follow-ups
-/// (cancel, stream data, end, error and cancel, unsubscribe) open nothing
-/// and wait for nothing.
+/// `openStream`'s promise or the subscription's `onError`). Follow-ups (a
+/// cancel, stream data, a stream's end, error or cancel and an unsubscribe)
+/// open nothing and wait for nothing.
 #[derive(Debug, PartialEq, Eq)]
 enum Opens {
     Invocation,
@@ -87,7 +86,7 @@ fn verdict<'p>(
     }
 }
 
-/// Refuses what `envelope` opens with `error`, in the form its sender waits
+/// Refuses what `envelope` opens with `error` in the form its sender waits
 /// for. A follow-up waits for nothing and gets nothing.
 fn refuse_opening(frame: &Frame, envelope: &Envelope, error: IpcError) {
     match opens(envelope) {
@@ -100,10 +99,10 @@ fn refuse_opening(frame: &Frame, envelope: &Envelope, error: IpcError) {
     }
 }
 
-/// Standalone renderer-side dispatcher.
+/// Routes a decoded envelope and payload to the appropriate subsystem
+/// handler on the renderer side.
 ///
-/// Routes a decoded envelope + payload to the appropriate subsystem handler.
-/// Needs no [`IpcRouter`] which exists only in the browser process.
+/// Needs no [`IpcRouter`]; that exists only in the browser process.
 /// `filled` already holds the bytes of the ArrayBuffer the message makes;
 /// `addressed` is the frame it reached.
 pub fn route_renderer(
@@ -133,9 +132,9 @@ pub fn route_renderer(
     }
 }
 
-/// Routes the messages of a batch from byte `from` to `addressed`, each as if
-/// it came alone, until `deadline` passes. Returns where the rest starts
-/// when it passed. At least one message goes each time. A run of answers to
+/// Routes the messages of a batch from byte `from` to `addressed` until
+/// `deadline` passes. Each goes as if it came alone. Returns where the rest
+/// starts when the deadline passed. At least one message goes each time. A run of answers to
 /// calls settles under one enter of its context
 /// ([`settle_answers`](crate::ipc::rpc::renderer::settle_answers)).
 pub(crate) fn route_batch(
@@ -188,13 +187,13 @@ impl IpcRouter {
         }
     }
 
-    /// The origin of the application's start page, which the ACL admits to
-    /// every name without a rule.
+    /// Origin of the application's start page. The ACL admits it to every
+    /// name without a rule.
     pub(crate) fn app_origin(&self) -> &Origin {
         self.acl.app_origin()
     }
 
-    /// Route a message received from the renderer (browser-side dispatch).
+    /// Routes a message from the renderer on the browser side.
     pub fn route_browser(
         &self,
         app: &AppHandle,
@@ -223,7 +222,7 @@ impl IpcRouter {
 
     /// Answers a message the ACL refuses in the form its caller awaits (an
     /// RPC rejection, a failed stream open or a refused subscription). All
-    /// carry [`ErrorCode::Acl`]. Returns true when the message was refused.
+    /// carry [`ErrorCode::Acl`]. Returns whether the message was refused.
     fn refuse(&self, frame: &Frame, envelope: &Envelope, payload: &[u8], origin: &Origin) -> bool {
         let message = match verdict(&self.acl, envelope, payload, origin) {
             Verdict::Pass => return false,
@@ -250,15 +249,15 @@ impl IpcRouter {
         true
     }
 
-    /// Answers a message from a browser the runtime has not registered, yet
+    /// Answers a message from a browser the runtime has not registered yet
     /// or any longer. Nothing is dispatched for it; what it opens is refused
     /// so its sender does not wait forever.
     pub(crate) fn refuse_unregistered(frame: &Frame, envelope: &Envelope) {
         refuse_opening(frame, envelope, IpcError::new("the browser is not open"));
     }
 
-    /// Answers a message past the page's limit, refused unread, with
-    /// [`ErrorCode::TooLarge`]. What it opens is refused; a stream chunk
+    /// Answers a message past the page's limit with [`ErrorCode::TooLarge`]
+    /// without reading it. What it opens is refused; a stream chunk
     /// fails its stream; any other follow-up is dropped.
     pub(crate) fn refuse_oversized(&self, frame: &Frame, envelope: &Envelope, ctx: IpcContext) {
         let error = IpcError::with_code(MESSAGE_TOO_LARGE, ErrorCode::TooLarge);
@@ -270,7 +269,7 @@ impl IpcRouter {
         }
     }
 
-    /// Returns the document `frame` shows, for a message it sent. A frame
+    /// Returns the document `frame` shows for a message it sent. A frame
     /// that has gone shows none.
     pub(crate) fn document(
         &self,
@@ -281,29 +280,29 @@ impl IpcRouter {
         self.documents.current(frame, frame_id, browser)
     }
 
-    /// Starts the document `frame` commits, ending the one it replaces.
+    /// Starts the document `frame` commits and ends the one it replaces.
     pub(crate) fn document_committed(&self, frame: &Frame, browser: BrowserId) {
         if let Some(ended) = self.documents.commit(frame, browser) {
             self.end(&ended, "another document committed in its frame");
         }
     }
 
-    /// Ends the document of `frame`, which has gone.
+    /// Ends the document of the gone `frame`.
     pub(crate) fn frame_gone(&self, frame: &Frame) {
         if let Some(ended) = self.documents.frame_gone(frame) {
             self.end(&ended, "its frame has gone");
         }
     }
 
-    /// Ends every document of `browser`, which has closed.
+    /// Ends every document of the closed `browser`.
     pub(crate) fn browser_closed(&self, browser: BrowserId) {
         for ended in self.documents.browser_closed(browser) {
             self.end(&ended, "its browser has closed");
         }
     }
 
-    /// Drops everything `document` opened, which has ended. Pending requests
-    /// are cancelled and their late responses suppressed; subscriptions and
+    /// Drops everything the ended `document` opened. Pending requests are
+    /// canceled and their late responses suppressed; subscriptions and
     /// streams are removed. Nothing carries into a later document.
     fn end(&self, document: &Document, why: &str) {
         let requests = self
@@ -343,7 +342,8 @@ mod tests {
         Origin::parse(text).unwrap()
     }
 
-    /// `cmd` and the event `tick` only for `app://app`; everything else denied.
+    /// Returns an ACL that allows `cmd` and the event `tick` only for
+    /// `app://app` and denies everything else.
     fn strict_acl() -> CommandAcl {
         let mut acl = CommandAcl::new(origin("app://app"));
         acl.allow("cmd", [origin("app://app")]).unwrap();

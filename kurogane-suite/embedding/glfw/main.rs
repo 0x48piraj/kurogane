@@ -2,7 +2,7 @@
 //!
 //! GLFW's window hands its native handle to Kurogane through
 //! raw-window-handle. It makes no GL context; Chromium draws the window's
-//! content. On Linux GLFW runs on X11, where Chromium needs its parent. On
+//! content. On Linux GLFW runs on X11 since Chromium needs its parent there. On
 //! macOS it keeps Kurogane's App, Edit and Window menus.
 //!
 //! Chromium is pumped at the earliest deadline it asked for and at least every
@@ -18,8 +18,8 @@
 //! it.
 //!
 //! Closing the window closes the browser first. The loop keeps pumping until
-//! should_shutdown() turns true, then drops the window and shuts Kurogane
-//! down.
+//! should_shutdown() turns true. Only then does it drop the window and shut
+//! Kurogane down.
 
 use std::cell::OnceCell;
 use std::sync::{Arc, Mutex, OnceLock};
@@ -32,7 +32,7 @@ use kurogane::{AppInstance, BrowserBounds, BrowserHandle};
 use kurogane_suite::embedding::PumpTimer;
 use kurogane_suite::embedding::{self, PumpSchedule};
 
-/// What GLFW's loop, the wrapped window procedure and the pump timer share on
+/// State GLFW's loop, the wrapped window procedure and the pump timer share on
 /// the main thread.
 struct Host {
     runtime: AppInstance,
@@ -44,8 +44,8 @@ struct Host {
 }
 
 thread_local! {
-    /// The host while GLFW's loop runs, which the wrapped window procedure on
-    /// Windows and the pump timer on macOS reach.
+    /// Host while GLFW's loop runs. The Windows wrapped window procedure and
+    /// the macOS pump timer reach it.
     static HOST: OnceCell<Host> = const { OnceCell::new() };
 }
 
@@ -60,8 +60,8 @@ fn with_host(f: impl FnOnce(&Host)) {
 }
 
 impl Host {
-    /// Runs GLFW's loop until the browser has closed, then drops the window and
-    /// shuts Kurogane down.
+    /// Runs GLFW's loop until the browser has closed and only then drops the
+    /// window and shuts Kurogane down.
     fn run(&self, glfw: &mut Glfw, mut window: PWindow, events: &GlfwReceiver<(f64, WindowEvent)>) {
         while !self.runtime.should_shutdown() {
             glfw.wait_events_timeout(self.schedule.wait().as_secs_f64());
@@ -86,7 +86,7 @@ impl Host {
             self.pump_if_due();
         }
 
-        // The browser is gone, whatever closed it; the window goes first
+        // The browser is gone whatever closed it; the window goes first
         #[cfg(target_os = "macos")]
         self.timer.disarm();
         drop(window);
@@ -119,7 +119,7 @@ impl Host {
     }
 }
 
-/// GLFW's window procedure, wrapped for the loops Windows runs of its own.
+/// GLFW's window procedure wrapped for the loops Windows runs of its own.
 #[cfg(windows)]
 mod modal {
     use std::cell::Cell;
@@ -139,18 +139,18 @@ mod modal {
     const MODAL_TIMER: usize = 0x4b47;
 
     thread_local! {
-        /// GLFW's own window procedure, which every message reaches.
+        /// GLFW's own window procedure that every message reaches.
         static GLFW_PROCEDURE: Cell<WNDPROC> = const { Cell::new(None) };
     }
 
-    /// Wraps the window procedure of GLFW's `window`. Main thread.
+    /// Wraps the window procedure of GLFW's `window` on the main thread.
     pub fn wrap(window: HWND) {
         let wrapper: unsafe extern "system" fn(HWND, u32, WPARAM, LPARAM) -> LRESULT = procedure;
         // SAFETY: window is GLFW's live window on this thread; the procedure
         // set has the signature Windows calls
         let previous =
             unsafe { SetWindowLongPtrW(window, GWLP_WNDPROC, wrapper as usize as isize) };
-        // SAFETY: GWLP_WNDPROC's value is the previous procedure, a WNDPROC
+        // SAFETY: GWLP_WNDPROC's value is the previous procedure (a WNDPROC)
         GLFW_PROCEDURE.set(unsafe { std::mem::transmute::<isize, WNDPROC>(previous) });
     }
 
@@ -175,14 +175,14 @@ mod modal {
             }
             WM_SIZE => {
                 // Chromium placed the browser once; keep it filling the
-                // window's client area, whose pixels the message carries
+                // window's client area. The message carries its pixels
                 let (width, height) = ((lparam & 0xffff) as i32, ((lparam >> 16) & 0xffff) as i32);
                 with_host(|host| host.place(embedding::filling(width, height)));
             }
             WM_MOVE => with_host(Host::moved),
             _ => {}
         }
-        // SAFETY: GLFW's procedure, called with the message Windows passed in
+        // SAFETY: GLFW's procedure gets the message Windows passed in
         unsafe { CallWindowProcW(GLFW_PROCEDURE.get(), window, message, wparam, lparam) }
     }
 }
@@ -192,8 +192,8 @@ fn main() {
 
     // Kurogane starts before GLFW. On macOS it installs the NSApplication
     // subclass CEF needs; the wake reaches GLFW's loop once GLFW runs. The
-    // lock makes GLFW's thread-safe handle, which is only Send, shareable by
-    // every thread the scheduler runs on
+    // lock makes GLFW's thread-safe handle (only Send) shareable by every
+    // thread the scheduler runs on
     let waker: Arc<OnceLock<Mutex<ThreadSafeGlfw>>> = Arc::default();
     let (runtime, schedule) = embedding::start({
         let waker = Arc::clone(&waker);
@@ -207,8 +207,8 @@ fn main() {
     })
     .expect("Kurogane failed to start");
 
-    // CEF parents a child browser to an X11 window on Linux, under XWayland in
-    // a Wayland session
+    // On Linux CEF parents a child browser to an X11 window (under XWayland in
+    // a Wayland session)
     #[cfg(target_os = "linux")]
     glfw::init_hint(glfw::InitHint::Platform(glfw::Platform::X11));
     // GLFW's own menu bar has no Edit menu; Cmd+C, Cmd+V and Cmd+A would

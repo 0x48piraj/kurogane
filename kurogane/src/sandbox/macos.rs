@@ -16,8 +16,8 @@ use tanso::sandbox::Sandbox;
 use crate::chromium_flags::ChromiumFlags;
 use crate::error::RuntimeError;
 
-/// The outcome of the helper's one attempt to enter the sandbox, held for
-/// the helper's lifetime.
+/// Outcome of the helper's one attempt to enter the sandbox held for the
+/// helper's lifetime.
 ///
 /// A failure is kept too. A partly initialized seatbelt cannot be rolled back
 /// and the attempt is never repeated.
@@ -27,8 +27,8 @@ pub(super) fn apply_disabled(flags: &mut ChromiumFlags) {
     flags.set("no-sandbox");
 }
 
-/// Helpers enter the sandbox during initialization.
-/// See [`initialize_helper`].
+/// Returns null. Helpers enter the sandbox during initialization (see
+/// [`initialize_helper`]).
 pub(super) fn sandbox_info() -> *mut u8 {
     std::ptr::null_mut()
 }
@@ -51,7 +51,7 @@ pub(super) fn preflight(_cef_root: &Path) -> Result<(), RuntimeError> {
 
 /// Enters the seatbelt sandbox in a helper process.
 ///
-/// Must run before CEF is loaded. Only the first call enters the sandbox;
+/// It must run before CEF is loaded. Only the first call enters the sandbox;
 /// later calls return its outcome.
 pub(crate) fn initialize_helper() -> Result<(), RuntimeError> {
     match HELPER_SANDBOX.get_or_init(enter_sandbox) {

@@ -24,15 +24,15 @@ pub fn run(target: Option<Target>) -> Result<()> {
     }
 }
 
-/// Lists everything, the default with no target.
+/// Lists everything (the default with no target).
 fn list_all() -> Result<()> {
     list_version()?;
     tui::blank();
     list_profiles()
 }
 
-/// Lists every Kurogane application's profile, one per application
-/// identity.
+/// Lists every Kurogane application's profile (one per application
+/// identity).
 fn list_profiles() -> Result<()> {
     tui::section("Kurogane Profiles");
 

@@ -1,3 +1,8 @@
+//! Measures the throughput of a stream that echoes what the page sends.
+//!
+//! Each test writes its chunks to one stream without waiting for replies. Its
+//! time runs from the first write until every byte has come back.
+
 use kurogane::{App, IpcError, StreamHandler, StreamResponder};
 
 struct EchoStream;

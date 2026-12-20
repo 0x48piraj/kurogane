@@ -57,8 +57,8 @@ impl PackagingConfig {
     }
 }
 
-/// Resolve relative paths against the project root so
-/// bundling works from any working directory.
+/// Returns `path` resolved against `project_root` so bundling works from any
+/// working directory.
 ///
 /// Absolute paths pass through unchanged.
 pub fn anchor_path(project_root: &Path, path: &Path) -> PathBuf {
@@ -76,19 +76,19 @@ pub fn anchor_path(project_root: &Path, path: &Path) -> PathBuf {
 pub struct AppConfig {
     /// Display name. Defaults to the Cargo package name.
     pub name: Option<String>,
-    /// Reverse-DNS identifier, such as `com.example.notes`. It is the macOS
+    /// Reverse-DNS identifier such as `com.example.notes`. It is the macOS
     /// `CFBundleIdentifier` (`com.kurogane.<name>` without it) and the window
     /// class an AppImage's desktop entry names (the executable's name without
     /// it).
     pub identifier: Option<String>,
     /// Frontend source directory relative to the project root.
     pub frontend: Option<PathBuf>,
-    /// Frontend build output that `kurogane bundle` packages, relative to the
-    /// project root.
+    /// Frontend build output relative to the project root that
+    /// `kurogane bundle` packages.
     pub frontend_dist: Option<PathBuf>,
     /// Command `kurogane bundle` runs to build the frontend before
-    /// `cargo build`. It runs from the project root through `sh`, or `cmd` on
-    /// Windows.
+    /// `cargo build`. It runs from the project root through `sh` or on Windows
+    /// through `cmd`.
     pub frontend_build: Option<String>,
     /// Command that installs the frontend's dependencies. `kurogane new`
     /// prints it in its next steps.
@@ -102,20 +102,20 @@ pub struct AppConfig {
     pub description: Option<String>,
     /// Copyright and branding text of an NSIS installer.
     pub copyright: Option<String>,
-    /// PNG icon of an AppImage and a macOS `.app`, relative to the project
+    /// PNG icon of an AppImage and a macOS `.app` relative to the project
     /// root.
     pub icon: Option<PathBuf>,
     /// Whether the application enters Chromium's sandbox.
     ///
-    /// When enabled, the CLI builds and starts the application with
-    /// platform-specific setup required by the sandbox. The runtime
-    /// policy is selected separately with `App::sandbox_mode`.
+    /// The CLI builds and starts a sandboxed application with the
+    /// platform-specific setup the sandbox requires. `App::sandbox_mode`
+    /// selects the runtime policy separately.
     pub sandbox: bool,
 }
 
 impl AppConfig {
-    /// Applies configured application identity to distribution metadata.
-    /// The icon is a project path, anchored to `project_root`.
+    /// Applies configured application identity to the distribution metadata
+    /// `metadata`. The icon is a project path anchored to `project_root`.
     pub fn apply_to(&self, metadata: &mut AppMetadata, project_root: &Path) {
         if let Some(name) = &self.name {
             metadata.name = name.clone();
@@ -150,13 +150,13 @@ pub struct BundleConfig {
 
 /// Additional bundle resource configuration. A key it does not take is
 /// refused rather than ignored. A resource bundled otherwise than its entry
-/// asks (a misspelt `destination`, a `preserve-symlinks` no version knows)
-/// would go unnoticed.
+/// asks (a misspelled `destination` or a `preserve-symlinks` no version
+/// knows) would go unnoticed.
 #[derive(Debug, Clone, Default, Deserialize)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
 #[serde(default, rename_all = "kebab-case", deny_unknown_fields)]
 pub struct ResourceConfig {
-    /// File or directory to bundle, relative to the project root.
+    /// File or directory to bundle relative to the project root.
     pub source: PathBuf,
     /// Place inside the bundle relative to its root. Defaults to the source's
     /// file name.
@@ -164,7 +164,7 @@ pub struct ResourceConfig {
 }
 
 impl ResourceConfig {
-    /// Resolves the resource declaration into a bundle resource.
+    /// Returns the resource declaration as a bundle resource.
     pub fn to_resolved(&self) -> Result<ResolvedResource, ConfigError> {
         let destination = match &self.destination {
             Some(dest) => PathBuf::from(dest),
@@ -203,11 +203,11 @@ pub struct LinuxPackagingConfig {
 #[cfg_attr(test, derive(schemars::JsonSchema))]
 #[serde(default, rename_all = "kebab-case", deny_unknown_fields)]
 pub struct MacosPackagingConfig {
-    /// `LSMinimumSystemVersion`, such as `"13.0"`. Unset means CEF's own
+    /// `LSMinimumSystemVersion` such as `"13.0"`. Unset means CEF's own
     /// floor. No value goes below that floor.
     pub minimum_system_version: Option<String>,
-    /// `LSApplicationCategoryType`, one of Apple's
-    /// `public.app-category.*` values.
+    /// `LSApplicationCategoryType` (one of Apple's
+    /// `public.app-category.*` values).
     pub category: Option<String>,
     /// Why the application uses each device (`[macos.privacy]`).
     pub privacy: MacosPrivacyConfig,
@@ -215,7 +215,7 @@ pub struct MacosPackagingConfig {
 
 /// What macOS shows when a page asks for a device in place of Kurogane's
 /// generic wording (`[macos.privacy]`). Every device a page can ask for is
-/// declared, configured or not.
+/// declared whether configured or not.
 #[derive(Debug, Clone, Default, Deserialize)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
 #[serde(default, deny_unknown_fields)]
@@ -249,8 +249,8 @@ impl Default for WindowsPackagingConfig {
 /// Code signing with one table per platform that signs. Each bundler reads
 /// its own. `--sign` checks both wherever it runs.
 ///
-/// A key a table does not take, such as the older flat `[signing]` keys, is
-/// an error naming it, never ignored.
+/// A key a table does not take (the older flat `[signing]` keys for example)
+/// is an error naming it and never ignored.
 #[derive(Debug, Clone, Default, Deserialize)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
 #[serde(default, deny_unknown_fields)]
@@ -274,10 +274,10 @@ pub struct SigningFileConfig {
 #[cfg_attr(test, derive(schemars::JsonSchema))]
 #[serde(default, rename_all = "kebab-case", deny_unknown_fields)]
 pub struct WindowsSigningConfig {
-    /// Certificate file, a `.pfx` or `.p12` or with `osslsigncode` a PEM or
-    /// DER chain.
+    /// Certificate file (a `.pfx` or `.p12` or with `osslsigncode` a PEM or
+    /// DER chain).
     pub certificate: Option<PathBuf>,
-    /// Thumbprint of a certificate in the Windows certificate store, for
+    /// Thumbprint of a certificate in the Windows certificate store for
     /// `signtool`. Never beside `certificate`.
     pub certificate_thumbprint: Option<String>,
     /// Environment variable a certificate file's password is read from.
@@ -576,7 +576,7 @@ custom-command = ['C:\Program Files\Signer\sign.exe', "sign", "%1"]
     #[test]
     fn macos_keys_the_tables_do_not_take_are_refused_where_they_are_written() {
         for (written, key, line) in [
-            // A misspelt key
+            // A misspelled key
             (
                 "[macos]\nminimum-version = \"13.0\"\n",
                 "minimum-version",
@@ -588,7 +588,7 @@ custom-command = ['C:\Program Files\Signer\sign.exe', "sign", "%1"]
                 "location",
                 "line 2",
             ),
-            // The Info.plist key itself, not the device
+            // The Info.plist key itself rather than the device
             (
                 "[macos.privacy]\nNSCameraUsageDescription = \"Calls\"\n",
                 "NSCameraUsageDescription",

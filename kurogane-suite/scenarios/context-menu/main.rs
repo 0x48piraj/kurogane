@@ -11,9 +11,10 @@ use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use kurogane::{App, AppItem, MenuItem, StandardItem};
 use serde_json::json;
 
-/// The page's theme, which the "Dark theme" check item shows and flips.
+/// Whether the page's theme is dark. The "Dark theme" check item shows and
+/// flips it.
 static DARK: AtomicBool = AtomicBool::new(false);
-/// The page's text size (0 small, 1 normal, 2 large).
+/// Page's text size (0 small, 1 normal, 2 large).
 static SIZE: AtomicU8 = AtomicU8::new(1);
 
 fn main() {
@@ -42,8 +43,8 @@ fn main() {
                 menu.items_mut()
                     .insert(0, MenuItem::new("copy-media", "Copy &image address"));
             } else if target.selection().is_none() {
-                // The page itself: a check item, a submenu of check items and
-                // one of Kurogane's own, above Inspect (a debug build's)
+                // The page itself gets a check item, a submenu of check items
+                // and one of Kurogane's own above Inspect (a debug build's)
                 let size = SIZE.load(Ordering::Relaxed);
                 let sizes = [
                     ("size-0", "&Small"),

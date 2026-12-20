@@ -1,11 +1,12 @@
-//! Native child window CEF makes in the application's own window for a
-//! browser embedded with
-//! [`AppInstance::create_child_browser`](crate::AppInstance::create_child_browser).
+//! Native child window CEF makes for an embedded browser.
 //!
-//! Closing. Once such a browser is ready to close, CEF's default asks the
-//! host's top-level window to close (`WM_CLOSE` on Windows, `performClose:` on
-//! macOS) and finishes only when a window is destroyed. Kurogane destroys the
-//! browser's own window instead, which completes the close
+//! [`AppInstance::create_child_browser`](crate::AppInstance::create_child_browser)
+//! embeds a browser in a window CEF makes inside the application's own window.
+//!
+//! Closing. CEF's default asks the host's top-level window to close
+//! (`WM_CLOSE` on Windows and `performClose:` on macOS) once such a browser is
+//! ready to close. It finishes only when a window is destroyed. Kurogane
+//! destroys the browser's own window instead; that completes the close
 //! (`CefLifeSpanHandler::DoClose`). Linux needs neither; CEF closes the
 //! browser's own X window there.
 //!
@@ -33,29 +34,29 @@ pub(crate) use imp::has_default_visual;
 #[cfg(target_os = "macos")]
 pub(crate) use imp::{forget_view, remember_view};
 
-/// Runs Chromium on X11 in an embedded application on Linux.
+/// Runs Chromium on X11 in an embedded Linux application.
 ///
 /// CEF parents an embedded browser to an X11 window there. Chromium draws
 /// into it only on its X11 backend. In a Wayland session Chromium picks
 /// Wayland by itself. The page then goes to a surface of its own beside the
 /// host's window and the browser's close never completes.
-/// `App::chromium_flag_with_value("ozone-platform", ..)` still overrides this;
-/// as with every switch the runtime sets, the process's own command line does
-/// not.
+/// `App::chromium_flag_with_value("ozone-platform", ..)` still overrides this.
+/// The process's own command line overrides neither this nor any other switch
+/// the runtime sets.
 pub(crate) fn apply_embedding_flags(flags: &mut ChromiumFlags, mode: RuntimeMode) {
     if cfg!(target_os = "linux") && mode == RuntimeMode::Embedded {
         flags.set_with_value("ozone-platform", "x11");
     }
 }
 
-/// Moves and resizes browser `id`'s window, `handle`, inside its parent, in
-/// the parent's coordinates, as CEF placed it at creation.
+/// Moves and resizes the window `handle` of browser `id` inside its parent.
+/// `bounds` are in the parent's coordinates as CEF placed it at creation.
 pub(crate) fn set_child_window_bounds(
     id: BrowserId,
     handle: cef_window_handle_t,
     bounds: BrowserBounds,
 ) {
-    // X11 has no empty windows, and a negative size means nothing anywhere
+    // X11 has no empty windows; a negative size means nothing anywhere
     let bounds = BrowserBounds {
         width: bounds.width.max(1),
         height: bounds.height.max(1),
@@ -74,10 +75,10 @@ mod close {
     /// Destroys `browser`'s own window once the running CEF callback returns.
     ///
     /// Destroying it re-enters CEF's close. It cannot happen inside
-    /// `DoClose`. Returns false when the task could not be posted.
+    /// `DoClose`. Returns whether the task was posted.
     pub(crate) fn destroy_child_window_later(browser: &Browser) -> bool {
         let mut task = DestroyChildWindow::new(browser.clone());
-        post_task(ThreadId::UI, &mut task) != 0
+        crate::pump::post_ui(&mut task)
     }
 
     wrap_task! {
@@ -108,19 +109,19 @@ mod close {
         if window.0.is_null() {
             return;
         }
-        // SAFETY: this runs after DoClose, past the page's unload handlers, so
-        // a destruction of this window since then (its WM_NCDESTROY) would
-        // already have finished the close and made the browser invalid, which
-        // the caller checked on this thread. The handle is therefore still the
-        // browser's own window, which CEF created on this thread, CEF's UI
-        // thread; DestroyWindow must run on the thread that made the window.
+        // SAFETY: this runs after DoClose and past the page's unload handlers.
+        // A destruction of this window since then (its WM_NCDESTROY) would
+        // already have finished the close and made the browser invalid; the
+        // caller checked that on this thread. The handle is therefore still
+        // the browser's own window that CEF created on this thread (CEF's UI
+        // thread); DestroyWindow must run on the thread that made the window
         unsafe {
             DestroyWindow(window.0.cast());
         }
     }
 
-    /// Takes CEF's `CefBrowserHostView` out of the host's view, which holds its
-    /// only reference; the view's `dealloc` finishes the close.
+    /// Takes CEF's `CefBrowserHostView` out of the host's view. The host's view
+    /// holds its only reference; the view's `dealloc` finishes the close.
     #[cfg(target_os = "macos")]
     fn destroy(window: cef_window_handle_t) {
         use objc2::msg_send;
@@ -130,12 +131,12 @@ mod close {
         if view.is_null() {
             return;
         }
-        // SAFETY: this runs after DoClose, past the page's unload handlers, so
-        // if the view had been deallocated since then (its dealloc reports the
-        // window destroyed) the close would already have finished and made the
-        // browser invalid, which the caller checked on this thread. The view is
-        // therefore alive. This is the main thread, which is CEF's UI thread on
-        // macOS and where AppKit views live.
+        // SAFETY: this runs after DoClose and past the page's unload handlers.
+        // A view deallocated since then (its dealloc reports the window
+        // destroyed) would already have finished the close and made the
+        // browser invalid; the caller checked that on this thread. The view is
+        // therefore alive. This is the main thread (CEF's UI thread on macOS)
+        // where AppKit views live
         unsafe {
             let _: () = msg_send![view, removeFromSuperview];
         }
@@ -148,7 +149,7 @@ mod imp {
 
     use super::{BrowserBounds, BrowserId, cef_window_handle_t};
 
-    /// cefclient's `BrowserWindowStdWin::SetBounds`.
+    /// Moves the window as cefclient's `BrowserWindowStdWin::SetBounds` does.
     pub(super) fn set_child_window_bounds(
         _id: BrowserId,
         handle: cef_window_handle_t,
@@ -157,11 +158,11 @@ mod imp {
         if handle.0.is_null() {
             return;
         }
-        // SAFETY: SetWindowPos reads no memory through the handle: user32
-        // checks it, so a handle whose window is already gone only fails the
-        // call. Until the browser closes it is the browser's own window, made
-        // on this thread, CEF's UI thread. SWP_NOZORDER leaves the null
-        // insert-after handle unused.
+        // SAFETY: SetWindowPos reads no memory through the handle; user32
+        // checks it and a handle whose window is already gone only fails the
+        // call. Until the browser closes it is the browser's own window made
+        // on this thread (CEF's UI thread). SWP_NOZORDER leaves the null
+        // insert-after handle unused
         unsafe {
             SetWindowPos(
                 handle.0.cast(),
@@ -182,11 +183,11 @@ mod imp {
 
     use super::{BrowserBounds, BrowserId, cef_window_handle_t};
 
-    /// Whether X11 window `parent` has its screen's default visual. Chromium
-    /// shows no page in a parent of another visual and reports nothing.
-    /// True when CEF's X connection cannot tell (off CEF's UI thread, or for
-    /// a window the server does not know). The browser's creation then goes
-    /// ahead as before.
+    /// Returns whether X11 window `parent` has its screen's default visual.
+    /// Chromium shows no page in a parent of another visual and reports
+    /// nothing. True when CEF's X connection cannot tell (off CEF's UI thread
+    /// or for a window the server does not know). The browser's creation then
+    /// goes ahead as before.
     pub(crate) fn has_default_visual(parent: cef_window_handle_t) -> bool {
         // Null off CEF's UI thread
         let display = tanso::get_xdisplay().cast::<Display>();
@@ -196,11 +197,11 @@ mod imp {
         let Ok(xlib) = Xlib::open() else {
             return true;
         };
-        // SAFETY: `display` is CEF's live Xlib connection, used on CEF's UI
-        // thread as cef_get_xdisplay requires. The server checks `parent`;
-        // an error goes to the handler Chromium installs, which logs it, and
-        // the call returns 0. On success the attributes hold the window's
-        // visual and screen, which live as long as the connection.
+        // SAFETY: `display` is CEF's live Xlib connection used on CEF's UI
+        // thread as cef_get_xdisplay requires. The server checks `parent`; an
+        // error goes to the handler Chromium installs to be logged and the
+        // call returns 0. On success the attributes hold the window's visual
+        // and screen; both live as long as the connection
         unsafe {
             let mut attributes: XWindowAttributes = std::mem::zeroed();
             if (xlib.XGetWindowAttributes)(display, parent, &mut attributes) == 0 {
@@ -211,7 +212,8 @@ mod imp {
         }
     }
 
-    /// cefclient's `BrowserWindowStdGtk::SetBounds`, on CEF's own X connection.
+    /// Moves the window as cefclient's `BrowserWindowStdGtk::SetBounds` does on
+    /// CEF's own X connection.
     pub(super) fn set_child_window_bounds(
         _id: BrowserId,
         handle: cef_window_handle_t,
@@ -222,15 +224,15 @@ mod imp {
         if handle == 0 || display.is_null() {
             return;
         }
-        // libX11, which Chromium has loaded already; x11-dl opens it once
+        // Chromium has loaded libX11 already; x11-dl opens it once
         let Ok(xlib) = Xlib::open() else {
             return;
         };
-        // SAFETY: `display` is CEF's live Xlib connection, used on CEF's UI
+        // SAFETY: `display` is CEF's live Xlib connection used on CEF's UI
         // thread as cef_get_xdisplay requires. `handle` is the browser's X
-        // window id, which the server checks; an error goes to the handler
-        // Chromium installs on this libX11, which logs it. The size is at
-        // least one, so the casts keep it.
+        // window id and the server checks it; an error goes to the handler
+        // Chromium installs on this libX11 to be logged. The size is at least
+        // one; the casts keep it
         unsafe {
             (xlib.XMoveResizeWindow)(
                 display,
@@ -257,18 +259,18 @@ mod imp {
     use super::{BrowserBounds, BrowserId, cef_window_handle_t};
 
     thread_local! {
-        /// The view of each browser made by create_child_browser, held
-        /// weakly. Only its parent keeps CEF's view alive. The view can be
+        /// View of each browser made by create_child_browser held weakly.
+        /// Only its parent keeps CEF's view alive. The view can be
         /// freed before the browser's OnBeforeClose. The browser's handle
         /// alone could then name a freed object.
         static VIEWS: RefCell<HashMap<BrowserId, Weak<NSView>>> = RefCell::new(HashMap::new());
     }
 
-    /// Records browser `id`'s view, `handle`, right after CEF made it.
+    /// Records the view `handle` of browser `id` right after CEF made it.
     pub(crate) fn remember_view(id: BrowserId, handle: cef_window_handle_t) {
         // SAFETY: CEF has just made this view for the browser and added it to
-        // its parent, which keeps it alive; this is the main thread, where
-        // AppKit views live. A null handle gives None.
+        // its parent that keeps it alive; this is the main thread where AppKit
+        // views live. A null handle gives None
         let Some(view) = (unsafe { Retained::retain(handle.cast::<NSView>()) }) else {
             return;
         };
@@ -285,7 +287,7 @@ mod imp {
     }
 
     /// Sets the view's frame in the parent's points. CEF used the creation
-    /// bounds as this frame the same way, unconverted.
+    /// bounds unconverted as this frame the same way.
     pub(super) fn set_child_window_bounds(
         id: BrowserId,
         _handle: cef_window_handle_t,

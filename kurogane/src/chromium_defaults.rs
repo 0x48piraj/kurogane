@@ -1,4 +1,4 @@
-//! What Kurogane turns off in Chromium for every application.
+//! Chromium work Kurogane turns off for every application.
 //!
 //! A default is a preference where one gates the work, a feature turned off
 //! where none does and a switch where neither exists. An application turns a
@@ -14,13 +14,13 @@ use tracing::warn;
 
 use crate::chromium_flags::ChromiumFlags;
 
-/// Features Kurogane turns off, none of which a preference gates.
+/// Features Kurogane turns off. No preference gates any of them.
 const DISABLED_FEATURES: [&str; 4] = [
-    // The omnibox's AI Mode check, a request to Google with its cookies at every start
+    // The omnibox's AI Mode check (a request to Google with its cookies at every start)
     "AimEnabled",
-    // Cast, which searches the local network for devices at every start
+    // Cast searching the local network for devices at every start
     "MediaRouter",
-    // A renderer kept ready for the next site, a process the application never uses
+    // A renderer kept ready for the next site (a process the application never uses)
     "SpareRendererForSitePerProcess",
     // The copy of the whole bundle macOS builds make at every start for an
     // updater that replaces a running bundle; a killed application leaves
@@ -36,17 +36,18 @@ const SWITCHES: [&str; 1] = [
     "disable-stack-profiler",
 ];
 
-/// Global preference recording the preferences Kurogane set at the previous start
+/// Global preference recording the preferences Kurogane set at the last start.
 const SET_LAST_START: &str = "kurogane.chromium_preferences";
 
-/// Preferences Kurogane sets on every start unless the application sets them.
+/// Returns the preferences Kurogane sets on every start unless the
+/// application sets them.
 fn default_preferences() -> [(&'static str, Json); 4] {
     [
-        // The bubble of finished downloads would open over the page, even
+        // The bubble of finished downloads would open over the page even
         // for a file the application saved itself
         ("download_bubble.partial_view_enabled", Json::from(false)),
-        // Extensions other programs register for Google Chrome, which
-        // Chromium would fetch into the profile and keep updated
+        // Extensions other programs register for Google Chrome; Chromium
+        // would fetch them into the profile and keep them updated
         ("extensions.block_external_extensions", Json::from(true)),
         // Component downloads; an application that needs Widevine turns
         // them back on
@@ -75,7 +76,7 @@ pub(crate) fn apply_flag_defaults(flags: &mut ChromiumFlags) {
 
 /// Registers global preference [`SET_LAST_START`] and makes Kurogane's
 /// preferences and the application's (`chosen`) Chromium's defaults. A new
-/// profile holds them as it starts, before Chromium reads the ones that gate
+/// profile holds them as it starts before Chromium reads the ones that gate
 /// its startup work.
 pub(crate) fn register_preferences(
     kind: PreferencesType,
@@ -102,8 +103,8 @@ fn register_set_last_start(registrar: &mut PreferenceRegistrar) {
 }
 
 /// Makes `value` the default of preference `name` when `registrar` holds that
-/// name, the profile's registrar a profile preference and the global one a
-/// global preference. A null keeps Chromium's default.
+/// name. The profile's registrar holds profile preferences and the global one
+/// global preferences. A null keeps Chromium's default.
 fn set_default(registrar: &mut PreferenceRegistrar, name: &str, value: &Json) {
     let key = CefString::from(name);
     if registrar.default_preference(&key).is_none() {
@@ -118,8 +119,8 @@ fn set_default(registrar: &mut PreferenceRegistrar, name: &str, value: &Json) {
     }
 }
 
-/// Sets Kurogane's preferences and the application's (`chosen`), each once
-/// and the application's in place of Kurogane's. One set at the last start
+/// Sets Kurogane's preferences and the application's (`chosen`) once each;
+/// the application's take the place of Kurogane's. One set at the last start
 /// and set no more returns to Chromium's default.
 pub(crate) fn apply_preferences(chosen: &[(String, Json)]) {
     let wanted = resolved(default_preferences(), chosen);
@@ -141,8 +142,8 @@ pub(crate) fn apply_preferences(chosen: &[(String, Json)]) {
     set_preference(SET_LAST_START, &Json::Array(set));
 }
 
-/// Returns `defaults` with `chosen` in their place, each name once with the
-/// last value given for it.
+/// Returns `defaults` with `chosen` in their place. Each name appears once
+/// with the last value given for it.
 fn resolved(
     defaults: impl IntoIterator<Item = (&'static str, Json)>,
     chosen: &[(String, Json)],
@@ -174,9 +175,9 @@ fn set_last_start() -> Vec<String> {
         .collect()
 }
 
-/// Sets a Chromium preference, the profile's when the profile has one of
-/// that name, else Chromium's global one ("Local State"). A null returns it
-/// to Chromium's default.
+/// Sets Chromium preference `name` in the profile when the profile has one
+/// of that name and in Chromium's global preferences ("Local State")
+/// otherwise. A null returns it to Chromium's default.
 fn set_preference(name: &str, value: &Json) {
     let mut cef = cef_value(value);
     if cef.is_none() && !value.is_null() {
@@ -203,8 +204,8 @@ fn set_preference(name: &str, value: &Json) {
     }
 }
 
-/// Returns `json` as a CEF value. `None` for a null, which no preference
-/// holds, or a value CEF cannot create.
+/// Returns `json` as a CEF value. `None` for a null (no preference holds
+/// one) or a value CEF cannot create.
 fn cef_value(json: &Json) -> Option<Value> {
     let value = value_create()?;
     match json {

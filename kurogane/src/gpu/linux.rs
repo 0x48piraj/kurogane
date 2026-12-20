@@ -20,22 +20,23 @@ pub(super) fn apply_hardware(flags: &mut ChromiumFlags) {
 
     match (vendor, display) {
         (GpuVendor::Nvidia, DisplayServer::Wayland) => {
-            // NVIDIA's EGL + Wayland path seems to be unstable
-            // Force X11 via the ozone platform selector
+            // NVIDIA's EGL and Wayland path seems unstable; force X11 through
+            // the ozone platform selector
             flags.set_with_value("ozone-platform", "x11");
         }
 
         _ => {
-            // Seemingly stable stack: AMD/Intel, or X11, or Mesa + Wayland (let Chromium do it's thing)
+            // Stacks that seem stable (AMD or Intel, X11, Mesa on Wayland) let
+            // Chromium pick the platform
             flags.set_with_value("ozone-platform-hint", "auto");
         }
     }
 }
 
-/// Puts ANGLE on EGL for offscreen browsers on a GPU, as cefclient does.
+/// Puts ANGLE on EGL for offscreen browsers on a GPU the way cefclient does.
 ///
 /// A frame's texture carries a fence and reaches the kernel from that backend
-/// alone. Through GLX a frame stays in the driver's batch, up to several frames
+/// alone. Through GLX a frame stays in the driver's batch up to several frames
 /// behind the page. A backend already chosen stays.
 pub(crate) fn apply_offscreen(flags: &mut ChromiumFlags) {
     if !flags.contains("use-angle") && !flags.contains("disable-gpu") {
@@ -51,7 +52,7 @@ fn detect_display_server() -> DisplayServer {
     }
 }
 
-/// Vendor IDs of the PCI devices present.
+/// Returns the vendor IDs of the PCI devices present.
 pub(super) fn pci_vendors() -> Vec<u16> {
     std::fs::read_to_string("/proc/bus/pci/devices")
         .map(|devices| parse_pci_vendors(&devices))
@@ -70,12 +71,12 @@ fn parse_pci_vendors(devices: &str) -> Vec<u16> {
 }
 
 fn detect_gpu_vendor() -> GpuVendor {
-    // Primary: PCI device list (vendor ID 10de = NVIDIA)
+    // An NVIDIA device in the PCI list (vendor ID 10de)
     if pci_vendors().contains(&0x10de) {
         return GpuVendor::Nvidia;
     }
 
-    // Fallback: check whether the nvidia kernel module is loaded
+    // Otherwise a loaded nvidia kernel module
     if let Ok(s) = std::fs::read_to_string("/proc/modules")
         && s.lines().any(|l| l.starts_with("nvidia "))
     {

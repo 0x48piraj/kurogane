@@ -18,25 +18,25 @@ use crate::error::RuntimeError;
 use crate::platform::macos::application::SimpleApplication;
 use crate::runtime::{AppHandle, RuntimeServices};
 
-/// Application for the Objective-C `terminate:` override, held weakly. The
+/// Application for the Objective-C `terminate:` override held weakly. The
 /// static lasts as long as the process and must not keep the application's
 /// state alive once it has ended.
 static APP: OnceLock<Weak<RuntimeServices>> = OnceLock::new();
 
-/// Registers the application for the `terminate:` override, once CEF has
+/// Registers the application for the `terminate:` override once CEF has
 /// initialized.
 pub fn set_app(app: &AppHandle) {
     let first = APP.set(app.downgrade()).is_ok();
     debug_assert!(first, "CEF initializes once per process");
 }
 
-/// Loads CEF and, in the browser process, installs the required
+/// Loads CEF. In the browser process it also installs the required
 /// `NSApplication` subclass and makes an unbundled process a regular
 /// foreground app.
 ///
-/// Loads the CEF the runtime resolves, its bundle's or the one tanso finds.
+/// Loads the CEF the runtime resolves (its bundle's or the one tanso finds).
 ///
-/// CEF's subprocesses (`--type=renderer`, `gpu-process`, `utility`) get the
+/// CEF's subprocesses (`--type=renderer`, `gpu-process` and `utility`) get the
 /// library alone. An `NSApplication` registers its process with
 /// LaunchServices as an application. Inside a bundle every subprocess would
 /// then own a Dock tile of its own. CEF's helper executables install none.
@@ -63,8 +63,8 @@ pub fn init_ns_app(sandbox: crate::SandboxMode) -> Result<std::path::PathBuf, Ru
 
     // SAFETY: `+sharedApplication` is a valid zero-arg class method on
     // `SimpleApplication` (an `NSApplication` subclass). Main-thread
-    // invocation is verified above, and `Retained` safely manages
-    // ownership of the returned instance.
+    // invocation is verified above; `Retained` safely manages ownership of
+    // the returned instance
     unsafe {
         let _: Retained<AnyObject> = msg_send![SimpleApplication::class(), sharedApplication];
     }
@@ -77,7 +77,7 @@ pub fn init_ns_app(sandbox: crate::SandboxMode) -> Result<std::path::PathBuf, Ru
     Ok(cef_root)
 }
 
-/// Ensures unbundled browser processes use a foreground activation policy.
+/// Gives unbundled browser processes a foreground activation policy.
 ///
 /// Bundled applications retain the policy declared by their `Info.plist`.
 fn promote_unbundled(app: &NSApplication) {
@@ -215,9 +215,9 @@ pub fn install_default_menu() {
     std::mem::forget(actions);
 }
 
-/// Finishes launching the application Kurogane made, as a toolkit finishes
-/// one it makes. A loop that never runs `[NSApp run]` would otherwise leave
-/// it half launched. It would answer no Accessibility request and never come
+/// Finishes launching the application Kurogane made the way a toolkit
+/// finishes one it makes. A loop that never runs `[NSApp run]` would otherwise
+/// leave it half launched. It would answer no Accessibility request and never come
 /// to the front. AppKit posts the launch through the next events the loop
 /// takes. A later `[NSApp run]` finishes again and still posts it once.
 ///
@@ -228,8 +228,8 @@ pub fn finish_launching() {
 }
 
 /// Quits as the application menu's Quit does.
-/// Sends `terminate:` after the current event, allowing orderly
-/// shutdown to run outside the caller.
+/// Sends `terminate:` after the current event; orderly shutdown then runs
+/// outside the caller.
 pub fn quit() {
     let Some(mtm) = MainThreadMarker::new() else {
         tracing::debug!("quit asked off the main thread; ignored");
@@ -249,8 +249,8 @@ pub fn quit() {
     }
 }
 
-/// Returns the application display name, falling back to the executable name,
-/// then to "Application" so no item reads "Quit " or "About ".
+/// Returns the application display name or else the executable name.
+/// "Application" stands in for both so no item reads "Quit " or "About ".
 fn app_name() -> String {
     let localized = NSRunningApplication::currentApplication()
         .localizedName()
@@ -264,7 +264,7 @@ fn app_name() -> String {
     menu_name(localized, stem)
 }
 
-/// The first non-empty of `localized` and `stem`, else "Application".
+/// Returns the first non-empty of `localized` and `stem` or else "Application".
 fn menu_name(localized: Option<String>, stem: impl FnOnce() -> Option<String>) -> String {
     localized
         .filter(|name| !name.trim().is_empty())
@@ -290,7 +290,7 @@ fn add_item(
     key: &str,
     modifiers: NSEventModifierFlags,
 ) -> Retained<NSMenuItem> {
-    // SAFETY: Standard AppKit actions are dispatched through the responder chain.
+    // SAFETY: standard AppKit actions are dispatched through the responder chain
     let item = unsafe {
         menu.addItemWithTitle_action_keyEquivalent(
             &NSString::from_str(title),
@@ -384,9 +384,9 @@ define_class! {
 impl SimpleAppDelegate {
     fn new(mtm: MainThreadMarker) -> Retained<Self> {
         let this = SimpleAppDelegate::alloc(mtm).set_ivars(());
-        // SAFETY: `this` is a freshly allocated instance with initialized ivars.
-        // Invoking `-init` via `super` correctly executes `NSObject`'s
-        // zero-arg designated initializer.
+        // SAFETY: `this` is a freshly allocated instance with initialized ivars;
+        // `-init` via `super` runs `NSObject`'s zero-arg designated
+        // initializer
         unsafe { msg_send![super(this), init] }
     }
 }
@@ -404,7 +404,7 @@ mod application {
     use super::APP;
     use crate::runtime::{AppHandle, Close};
 
-    /// CEF-compatible `NSApplication` subclass.
+    /// Instance variables of the CEF-compatible `NSApplication` subclass.
     #[derive(Default)]
     pub struct SimpleApplicationIvars {
         handling_send_event: Cell<Bool>,
@@ -432,14 +432,14 @@ mod application {
 
             /// Converts application termination into orderly browser shutdown.
             ///
-            /// Cocoa's default `terminate:` implementation exits the process,
-            /// which prevents CEF from leaving the run loop and completing shutdown.
+            /// Cocoa's default `terminate:` implementation exits the process.
+            /// That keeps CEF from leaving the run loop and completing shutdown.
             /// Closing all browsers instead lets the normal CEF shutdown path run.
             #[unsafe(method(terminate:))]
             unsafe fn terminate(&self, _sender: &AnyObject) {
-                // Unload handlers still run, as for a window closed by hand.
-                // This is the main thread, CEF's UI thread, so it closes at once
-                // Nothing to close once the application has ended
+                // Unload handlers still run as for a window closed by hand.
+                // This is the main thread (CEF's UI thread); it closes at once.
+                // Nothing is left to close once the application has ended
                 if let Some(app) = APP.get().and_then(AppHandle::upgrade) {
                     app.request(Close::Everything { force: false });
                 }

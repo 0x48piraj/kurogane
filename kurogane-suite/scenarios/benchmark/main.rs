@@ -1,3 +1,9 @@
+//! Measures command latency and throughput between a page and Rust.
+//!
+//! The page echoes JSON calls and binary payloads of several sizes. Each test
+//! runs warm-up rounds before the rounds it reports. A button copies the
+//! results as JSON.
+
 use kurogane::App;
 use serde_json::Value;
 

@@ -6,7 +6,8 @@ members = [
     "kurogane-cli",
     "kurogane-layout",
     "kurogane-suite",
-    "kurogane-wgpu"
+    "kurogane-wgpu",
+    "kurogane-winit"
 ]
 
 [workspace.package]

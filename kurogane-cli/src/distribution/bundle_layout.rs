@@ -3,18 +3,19 @@
 //! The bundle keeps the executable and CEF runtime together so the packaged
 //! application can locate its runtime without environment-specific shims.
 //!
-//! On Windows, CEF is placed beside the executable, where CEF's sandbox
-//! bootstrap requires it. On Linux, CEF is placed under `runtime/cef`, where
-//! the runtime looks for a bundle's runtime.
+//! On Windows CEF sits beside the executable as CEF's sandbox bootstrap
+//! requires. On Linux CEF sits under `runtime/cef` where the runtime looks for
+//! a bundle's runtime.
 //!
 //! Linux bundles include `chrome-sandbox` with the CEF runtime.
-//! Used by `SandboxMode::Chromium` when unprivileged user namespaces are unavailable.
+//! `SandboxMode::Chromium` uses it when unprivileged user namespaces are
+//! unavailable.
 //!
 //! The executable is installed under the application's name
-//! ([`AppMetadata::exe_name`](crate::distribution::AppMetadata::exe_name)), whatever the
+//! ([`AppMetadata::exe_name`](crate::distribution::AppMetadata::exe_name)) whatever the
 //! built file is called. A sandboxed Windows application is CEF's bootstrap
-//! under that name, with the application's library beside it; see
-//! [`Executable`](crate::distribution::Executable).
+//! under that name with the application's library beside it (see
+//! [`Executable`](crate::distribution::Executable)).
 
 use std::ffi::OsStr;
 use std::fs;
@@ -29,7 +30,7 @@ use crate::distribution::cef::is_runtime_artifact;
 use crate::distribution::files::{copy_dir, copy_dir_filtered};
 use crate::distribution::ResolvedDistribution;
 
-/// Errors raised while materializing or verifying a canonical bundle.
+/// Why materializing or verifying a canonical bundle fails.
 #[derive(Debug, Error)]
 #[non_exhaustive]
 pub enum BundleError {
@@ -48,15 +49,15 @@ pub enum BundleError {
     #[error("content/index.html missing at {0}")]
     MissingContentIndex(PathBuf),
 
-    /// Without it the application would not know it is a bundle and would
-    /// look for Chromium outside it.
+    /// The bundle marker is missing. Without it the application would not
+    /// know it is a bundle and would look for Chromium outside it.
     #[error("bundle marker missing at {0}")]
     MissingMarker(PathBuf),
 
     #[error(transparent)]
     InvalidCefRuntime(#[from] kurogane_layout::IncompleteRuntime),
 
-    /// File operation that failed, with its action and path.
+    /// Failed file operation with its action and path.
     #[error("failed to {action} {}", .path.display())]
     Io {
         action: &'static str,
@@ -67,7 +68,8 @@ pub enum BundleError {
 }
 
 impl BundleError {
-    /// An I/O error of the file operation `action` on `path`.
+    /// Wraps an I/O error as a failure of the file operation `action` on
+    /// `path`.
     fn io(action: &'static str, path: &Path) -> impl FnOnce(std::io::Error) -> Self {
         let path = path.to_path_buf();
         move |source| Self::Io {
@@ -92,7 +94,7 @@ impl BundleLayout {
     }
 
     pub fn prepare(&self) -> Result<(), BundleError> {
-        // Cleaning build directory
+        // Clean the build directory
         if self.root.exists() {
             fs::remove_dir_all(&self.root).map_err(BundleError::io("clear", &self.root))?;
         }
@@ -108,7 +110,7 @@ impl BundleLayout {
         Ok(())
     }
 
-    /// Linux directory holding the executable and its runtime.
+    /// Returns the Linux directory holding the executable and its runtime.
     #[cfg(target_os = "linux")]
     pub fn runtime_dir(&self) -> PathBuf {
         self.root.join("runtime")
@@ -124,7 +126,8 @@ impl BundleLayout {
         self.runtime_dir().join("cef")
     }
 
-    /// Path of the library a bootstrap installed as `exe_name` loads.
+    /// Returns the path of the library a bootstrap installed as `exe_name`
+    /// loads.
     ///
     /// CEF looks it up beside the bootstrap under the bootstrap's own name.
     /// It is never on a search path and never shared between applications.
@@ -136,13 +139,13 @@ impl BundleLayout {
         self.root.join("content")
     }
 
-    /// Linux launcher script at the bundle's root.
+    /// Returns the Linux launcher script at the bundle's root.
     #[cfg(target_os = "linux")]
     pub fn launcher_path(&self, exe_name: &OsStr) -> PathBuf {
         self.root.join(exe_name)
     }
 
-    /// Windows application manifest beside the executable, for an
+    /// Returns the Windows application manifest beside the executable for an
     /// executable built without `kurogane_build::build`.
     #[cfg(target_os = "windows")]
     pub fn manifest_path(&self, exe_name: &OsStr) -> PathBuf {
@@ -151,8 +154,8 @@ impl BundleLayout {
         self.executable_path(exe_name).with_file_name(name)
     }
 
-    /// Path of the marker that tells the application it runs from this
-    /// bundle, beside the executable.
+    /// Returns the path beside the executable of the marker that tells the
+    /// application it runs from this bundle.
     pub fn marker_path(&self, exe_name: &OsStr) -> PathBuf {
         self.executable_path(exe_name)
             .with_file_name(kurogane_layout::BUNDLE_MARKER)
@@ -193,13 +196,13 @@ impl BundleLayout {
     pub fn write_launcher(&self, exe_name: &OsStr) -> Result<(), BundleError> {
         let launcher = self.launcher_path(exe_name);
 
-        // One quoted word: the name expands nothing in the script
+        // One quoted word; the name expands nothing in the script
         let runtime_target =
             crate::distribution::sh_quote(&format!("runtime/{}", exe_name.to_string_lossy()));
 
-        // The library path override is the running machine's, so the script
-        // reads it when it starts; an unset LD_LIBRARY_PATH gains no empty
-        // entry, which the loader would read as the working directory
+        // The library path override is the running machine's; the script
+        // reads it when it starts. An unset LD_LIBRARY_PATH gains no empty
+        // entry the loader would read as the working directory
         let script = format!(
             r#"#!/usr/bin/env sh
 set -eu
@@ -337,7 +340,7 @@ mod tests {
     use super::*;
     use std::fs;
 
-    /// Platform-correct executable file name.
+    /// Returns the platform-correct executable file name.
     fn test_exe_name() -> &'static OsStr {
         if cfg!(target_os = "windows") {
             OsStr::new("myapp.exe")
@@ -578,7 +581,7 @@ mod tests {
     }
 
     // KUROGANE_LD_LIBRARY_PATH belongs to the machine the application runs
-    // on: the launcher reads it when it starts, keeps it a plain value, and
+    // on. The launcher reads it when it starts, keeps it a plain value and
     // leaves an unset LD_LIBRARY_PATH without an empty entry
     #[cfg(target_os = "linux")]
     #[test]

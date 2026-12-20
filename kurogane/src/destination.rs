@@ -1,17 +1,18 @@
-//! Where a page asks to take the application, a new window
-//! ([`crate::new_window`]) or a window it navigates ([`crate::navigation`]),
-//! and the answers both share.
+//! Where a page asks to take the application.
+//!
+//! A page asks for a new window ([`crate::new_window`]) or navigates a window
+//! ([`crate::navigation`]). Both share the answers here.
 
 use crate::acl::Origin;
 
 /// What becomes of a request.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Outcome {
-    /// The window opens, or the navigation proceeds.
+    /// The window opens or the navigation proceeds.
     Open,
     /// The system browser opens the URL; nothing opens or moves here.
     External,
-    /// Nothing opens, nothing moves.
+    /// Nothing opens and nothing moves.
     Refuse,
 }
 
@@ -25,8 +26,8 @@ pub(crate) fn external_or_refused(url: &str, user_gesture: bool) -> Outcome {
     }
 }
 
-/// Whether `url` is one of Chromium's own pages, which pages cannot open or
-/// navigate to and Chromium's own UI (DevTools') can.
+/// Returns whether `url` is one of Chromium's own pages. Pages cannot open or
+/// navigate to them; Chromium's own UI (DevTools') can.
 pub(crate) fn is_chromium_page(url: &str) -> bool {
     url::Url::parse(url)
         .is_ok_and(|url| matches!(url.scheme(), "chrome" | "chrome-untrusted" | "devtools"))
@@ -40,9 +41,9 @@ pub(crate) fn is_blank(url: &str) -> bool {
             .is_ok_and(|url| url.scheme() == "about" && matches!(url.path(), "blank" | "srcdoc"))
 }
 
-/// The origin of the document `url` shows when a page of origin `from`
-/// loads it. A blank document (see [`is_blank`]) inherits `from`; a `blob:`
-/// URL has the origin it was made in.
+/// Returns the origin of the document `url` shows when a page of origin
+/// `from` loads it. A blank document (see [`is_blank`]) inherits `from`; a
+/// `blob:` URL has the origin it was made in.
 pub(crate) fn document_origin(url: &str, from: &Origin) -> Origin {
     if is_blank(url) {
         return from.clone();

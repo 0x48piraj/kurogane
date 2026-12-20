@@ -7,10 +7,10 @@ pub(crate) mod macos;
 
 pub(crate) mod embed;
 
-/// Raises the soft open-file limit, capped at 10,240 on macOS.
+/// Raises the soft open-file limit up to a cap of 10,240 on macOS.
 ///
 /// Shared-memory messages retain file descriptors until received. Large bursts
-/// can exhaust the default soft limit (1,024 on Linux, 256 on macOS).
+/// can exhaust the default soft limit (1,024 on Linux and 256 on macOS).
 /// Chromium processes started afterward inherit the updated limit.
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 pub(crate) fn raise_open_file_limit() {

@@ -1,9 +1,9 @@
-//! Win32 host, a window from `CreateWindowExW` and a message loop of its own.
+//! Win32 host with a window from `CreateWindowExW` and a message loop of its own.
 //!
 //! The scheduler posts a message to the window from any thread. The window
 //! pumps Chromium once a pump is due and otherwise arms a timer for the next
-//! deadline, as cefclient does. Every modal loop Windows runs, for a move, a
-//! resize or a menu, dispatches the window's messages too. Chromium keeps
+//! deadline as cefclient does. Every modal loop Windows runs (for a move, a
+//! resize or a menu) dispatches the window's messages too. Chromium keeps
 //! pumping inside it.
 
 use std::cell::OnceCell;
@@ -40,7 +40,7 @@ struct Host {
 }
 
 impl Host {
-    /// Pumps Chromium once a pump is due, else arms the timer for the next
+    /// Pumps Chromium once a pump is due or else arms the timer for the next
     /// deadline.
     fn serve(&self, window: HWND) {
         if self.schedule.is_due() {
@@ -50,7 +50,7 @@ impl Host {
         }
     }
 
-    /// Pumps Chromium, then destroys the window once the browser has closed
+    /// Pumps Chromium and then destroys the window once the browser has closed
     /// or arms the timer.
     fn pump(&self, window: HWND) {
         // A pump inside another leaves the timer to the outer one
@@ -58,7 +58,7 @@ impl Host {
             return;
         }
         if self.runtime.should_shutdown() {
-            // The browser is gone, whatever closed it; the window goes first
+            // The browser is gone whatever closed it; the window goes first
             // SAFETY: window is this thread's and still exists
             unsafe { DestroyWindow(window) };
         } else {
@@ -66,7 +66,7 @@ impl Host {
         }
     }
 
-    /// Arms the timer for the next deadline, in place of an armed one.
+    /// Arms the timer for the next deadline in place of an armed one.
     fn arm(&self, window: HWND) {
         let wait = self.schedule.wait_ms().max(USER_TIMER_MINIMUM);
         // SAFETY: window is this thread's; the timer has no callback
@@ -80,7 +80,7 @@ struct Parent(NonZeroIsize);
 impl HasWindowHandle for Parent {
     fn window_handle(&self) -> Result<WindowHandle<'_>, HandleError> {
         let raw = RawWindowHandle::Win32(Win32WindowHandle::new(self.0));
-        // SAFETY: the window lives until the loop ends, after its browser has
+        // SAFETY: the window lives until the loop ends after its browser has
         // closed
         Ok(unsafe { WindowHandle::borrow_raw(raw) })
     }
@@ -88,7 +88,7 @@ impl HasWindowHandle for Parent {
 
 /// Runs the Win32 host until its window has closed.
 pub fn run() {
-    // The window the scheduler posts to, once it exists. A window handle is
+    // The window the scheduler posts to once it exists. A window handle is
     // not Send; its value is
     let target: Arc<OnceLock<isize>> = Arc::default();
     let (runtime, schedule) = embedding::start({
@@ -123,7 +123,7 @@ pub fn run() {
         Err(e) => eprintln!("the browser could not be created:\n{e}"),
     }
 
-    // At once, for requests made before the window existed
+    // At once for requests made before the window existed
     host.serve(window);
 
     // SAFETY: MSG is plain data that GetMessageW fills in
@@ -145,7 +145,7 @@ fn create_window(host: &Host) -> HWND {
     let class = wide("KuroganeNativeHost");
     let title = wide("Kurogane in Win32");
     // SAFETY: the class and title strings outlive both calls; the window's
-    // user data points at host, which outlives the window
+    // user data points at host and host outlives the window
     unsafe {
         let instance = GetModuleHandleW(null());
         let class_info = WNDCLASSW {

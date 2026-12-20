@@ -3,8 +3,8 @@
 //! `[signing]` has a table per platform that signs. `--sign` checks both
 //! wherever it runs ([`SigningFileConfig::check`]). It then resolves this
 //! platform's table into a `SignConfig`. On Windows that is a custom command
-//! or a certificate for a bundle's PE files, signed through signtool or
-//! osslsigncode. On macOS it is a codesign identity for a `.app`, signed
+//! or a certificate that signs a bundle's PE files through signtool or
+//! osslsigncode. On macOS it is a codesign identity that signs a `.app`
 //! inside-out. A Linux bundle has nothing Kurogane signs. Linux compiles the
 //! check alone.
 
@@ -40,7 +40,7 @@ impl WindowsSigningConfig {
             return Err(SigningError::AmbiguousCertificate);
         }
         if let Some(command) = &self.custom_command {
-            // A custom command signs on its own: certificate options beside
+            // A custom command signs on its own; certificate options beside
             // it would be ignored
             let certificate_options = self.certificate.is_some()
                 || self.certificate_thumbprint.is_some()
@@ -76,7 +76,7 @@ impl MacosSigningConfig {
 #[cfg(target_os = "windows")]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SignConfig {
-    /// A signing program and its arguments, run once per file. Every `%1`
+    /// Signing program and arguments that run once per file. Every `%1`
     /// in an argument is replaced by the path of the file to sign.
     Command(Vec<String>),
 
@@ -84,17 +84,17 @@ pub enum SignConfig {
     Certificate(CertificateConfig),
 }
 
-/// How a macOS `.app` is signed, with a codesign identity from the keychain.
+/// How a macOS `.app` is signed with a codesign identity from the keychain.
 #[cfg(target_os = "macos")]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SignConfig {
-    /// The identity codesign signs with; [`AD_HOC_IDENTITY`] signs ad hoc.
+    /// Identity codesign signs with; [`AD_HOC_IDENTITY`] signs ad hoc.
     pub identity: String,
 }
 
 #[cfg(any(target_os = "windows", target_os = "macos"))]
 impl SignConfig {
-    /// Checks every `[signing]` table, then resolves this platform's.
+    /// Checks every `[signing]` table and then resolves this platform's.
     /// `Ok(None)` when it configures no signing.
     #[cfg(target_os = "windows")]
     pub fn from_file_config(file: &SigningFileConfig) -> Result<Option<SignConfig>, SigningError> {
@@ -121,7 +121,7 @@ impl SignConfig {
         })))
     }
 
-    /// Checks every `[signing]` table, then resolves this platform's.
+    /// Checks every `[signing]` table and then resolves this platform's.
     /// `Ok(None)` when it configures no signing.
     #[cfg(target_os = "macos")]
     pub fn from_file_config(file: &SigningFileConfig) -> Result<Option<SignConfig>, SigningError> {
@@ -162,7 +162,7 @@ pub enum CertificateSource {
     Thumbprint(String),
 }
 
-/// The digest a certificate signs with unless `digest-algorithm` names one.
+/// Digest a certificate signs with unless `digest-algorithm` names one.
 #[cfg(target_os = "windows")]
 const DEFAULT_DIGEST: &str = "sha256";
 
@@ -264,7 +264,8 @@ pub enum SigningError {
 
 #[cfg(any(target_os = "windows", target_os = "macos"))]
 impl SigningError {
-    /// An I/O error of the file operation `action` on `path`.
+    /// Wraps an I/O error as a failure of the file operation `action` on
+    /// `path`.
     fn io(action: &'static str, path: &Path) -> impl FnOnce(std::io::Error) -> Self {
         let path = path.to_path_buf();
         move |source| Self::Io {
@@ -274,7 +275,7 @@ impl SigningError {
         }
     }
 
-    /// A failure to start `program`.
+    /// Wraps an I/O error as a failure to start `program`.
     fn spawn(program: &Path) -> impl FnOnce(std::io::Error) -> Self {
         let program = program.display().to_string();
         move |source| Self::Spawn { program, source }
@@ -300,7 +301,7 @@ fn resolve_password(certificate: &CertificateSource) -> Result<Option<String>, S
         .map_err(|_| SigningError::MissingCertificatePassword { env: name.clone() })
 }
 
-/// Builds `signtool sign` arguments, excluding the tool path and target file.
+/// Returns the `signtool sign` arguments without the tool path and target file.
 #[cfg(target_os = "windows")]
 pub fn signtool_sign_args(config: &CertificateConfig, password: Option<&str>) -> Vec<OsString> {
     let mut args = vec![
@@ -336,9 +337,9 @@ pub fn signtool_sign_args(config: &CertificateConfig, password: Option<&str>) ->
     args
 }
 
-/// Builds certificate arguments for `osslsigncode`.
+/// Returns the certificate arguments for `osslsigncode`.
 ///
-/// Uses `-pkcs12` for PKCS#12 certificates and `-certs` for PEM/DER certificates.
+/// PKCS#12 certificates take `-pkcs12` and PEM/DER certificates take `-certs`.
 #[cfg(target_os = "windows")]
 fn osslsigncode_cert_args(
     certificate: &CertificateSource,
@@ -368,7 +369,7 @@ fn osslsigncode_cert_args(
     Ok(args)
 }
 
-/// Builds arguments for `osslsigncode sign`.
+/// Returns the arguments for `osslsigncode sign`.
 #[cfg(target_os = "windows")]
 pub fn osslsigncode_sign_args(
     config: &CertificateConfig,
@@ -395,8 +396,8 @@ pub fn osslsigncode_sign_args(
     Ok(args)
 }
 
-/// Builds arguments for `signtool verify` using the default Authenticode
-/// policy and checking all signatures.
+/// Returns the arguments for `signtool verify` with the default Authenticode
+/// policy and every signature checked.
 #[cfg(target_os = "windows")]
 pub fn signtool_verify_args(path: &Path) -> Vec<OsString> {
     vec![
@@ -407,7 +408,7 @@ pub fn signtool_verify_args(path: &Path) -> Vec<OsString> {
     ]
 }
 
-/// Builds arguments for `osslsigncode verify`.
+/// Returns the arguments for `osslsigncode verify`.
 #[cfg(target_os = "windows")]
 pub fn osslsigncode_verify_args(path: &Path) -> Vec<OsString> {
     vec![
@@ -546,12 +547,13 @@ fn find_codesign() -> Option<PathBuf> {
     None
 }
 
-/// The ad-hoc signing identity, which produces a signature bound to no
-/// certificate. Useful locally; never valid for distribution.
+/// Ad-hoc signing identity producing a signature bound to no certificate. It
+/// serves local use and is never valid for distribution.
 #[cfg(target_os = "macos")]
 pub const AD_HOC_IDENTITY: &str = "-";
 
-/// Builds `codesign --sign` arguments for a single target (binary or bundle).
+/// Returns the `codesign --sign` arguments for a single target (binary or
+/// bundle).
 ///
 /// Never includes `--deep`. Apple deprecated it for signing because it
 /// applies one set of options to every nested item. [`sign_app_bundle`]
@@ -578,7 +580,7 @@ pub fn codesign_sign_args(identity: &str, entitlements: Option<&Path>) -> Vec<Os
     args
 }
 
-/// Builds `codesign --verify` arguments for a signed target.
+/// Returns the `codesign --verify` arguments for a signed target.
 #[cfg(target_os = "macos")]
 pub fn codesign_verify_args(path: &Path) -> Vec<OsString> {
     vec![
@@ -589,8 +591,9 @@ pub fn codesign_verify_args(path: &Path) -> Vec<OsString> {
     ]
 }
 
-/// Builds `codesign --sign` arguments for a disk image. The image is sealed
-/// as one file with no runtime option or entitlements, which apply to code.
+/// Returns the `codesign --sign` arguments for a disk image. The image is
+/// sealed as one file without the runtime option or entitlements; those apply
+/// to code.
 #[cfg(target_os = "macos")]
 pub fn codesign_image_args(identity: &str) -> Vec<OsString> {
     let timestamp = if identity == AD_HOC_IDENTITY {
@@ -624,7 +627,7 @@ fn run_codesign(codesign: &Path, args: &[OsString], tool: &str) -> Result<(), Si
     }
 }
 
-/// Signs a disk image, then verifies its signature.
+/// Signs a disk image and then verifies its signature.
 #[cfg(target_os = "macos")]
 pub fn sign_disk_image(image: &Path, config: &SignConfig) -> Result<(), SigningError> {
     let Some(codesign) = find_codesign() else {
@@ -667,7 +670,7 @@ pub fn sign_app_bundle(
             .filter(|path| path.extension().is_some_and(|ext| ext == "app"))
             .collect();
 
-        // read_dir order is unspecified; sign in a stable order
+        // The read_dir order is unspecified; sign in a stable order
         helpers.sort();
 
         for helper in helpers {
@@ -686,7 +689,7 @@ pub fn sign_app_bundle(
         run(args, "codesign (framework)")?;
     }
 
-    // Then the app itself, which is what the entitlements apply to
+    // Then the app itself that the entitlements apply to
     let mut args = codesign_sign_args(identity, entitlements);
     args.push(OsString::from(app_dir));
     run(args, "codesign")?;
@@ -743,7 +746,7 @@ fn sign_with_osslsigncode(
     osslsigncode: &Path,
     config: &CertificateConfig,
 ) -> Result<(), SigningError> {
-    // Preserve the original until signing succeeds.
+    // Preserve the original until signing succeeds
     let mut output = path.as_os_str().to_os_string();
     output.push(".kurogane-sign-tmp");
     let output = PathBuf::from(output);
@@ -810,7 +813,7 @@ pub fn sign_tree(root: &Path, config: &SignConfig) -> Result<usize, SigningError
 
 /// Verifies every signable artifact within a bundle.
 ///
-/// The counterpart to [`sign_tree`]. Returns the number of verified artifacts.
+/// Counterpart of [`sign_tree`]. Returns the number of verified artifacts.
 #[cfg(target_os = "windows")]
 pub fn verify_tree(root: &Path) -> Result<usize, SigningError> {
     let mut verified = 0;
@@ -834,7 +837,7 @@ pub fn verify_tree(root: &Path) -> Result<usize, SigningError> {
     Ok(verified)
 }
 
-/// Verifies a signed PE file, however it was signed.
+/// Verifies a signed PE file however it was signed.
 #[cfg(target_os = "windows")]
 pub fn verify_signature(path: &Path) -> Result<(), SigningError> {
     if let Some(signtool) = find_signtool() {
@@ -889,7 +892,7 @@ mod tests {
         }
     }
 
-    // --- every table is checked wherever --sign runs ----------------------
+    // --- Every table is checked wherever --sign runs ----------------------
 
     #[test]
     fn an_empty_signing_section_checks() {
@@ -1020,7 +1023,7 @@ mod tests {
         assert!(check(broken_macos).is_err());
     }
 
-    // --- Windows: PE files ---------------------------------------------------
+    // --- Windows PE files ----------------------------------------------------
 
     #[cfg(target_os = "windows")]
     mod windows_signing {
@@ -1345,7 +1348,7 @@ mod tests {
         }
     }
 
-    // --- macOS: a .app -------------------------------------------------------
+    // --- macOS .app ----------------------------------------------------------
 
     #[cfg(target_os = "macos")]
     mod macos_signing {
@@ -1406,8 +1409,8 @@ mod tests {
         fn ad_hoc_signing_skips_timestamp_and_hardened_runtime() {
             let args = codesign_sign_args(AD_HOC_IDENTITY, None);
 
-            // The timestamp authority rejects certificate-less signatures
-            // Requesting one would fail the whole sign
+            // The timestamp authority rejects certificate-less signatures;
+            // requesting one would fail the whole sign
             assert!(args.contains(&OsString::from("--timestamp=none")));
             assert!(!args.contains(&OsString::from("--timestamp")));
             assert!(

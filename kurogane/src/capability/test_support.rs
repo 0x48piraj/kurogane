@@ -2,9 +2,10 @@
 
 use std::path::Path;
 
-/// A temporary directory whose path may be used in a request. Windows runners
-/// expose `TEMP` through an 8.3 alias (`C:\Users\RUNNER~1\..`), while requests
-/// reject 8.3-shaped path components. Use the canonical long-name spelling.
+/// Creates a temporary directory whose path may be used in a request. Windows
+/// runners expose `TEMP` through an 8.3 alias (`C:\Users\RUNNER~1\..`) and
+/// requests reject 8.3-shaped path components. The directory takes the
+/// canonical long-name spelling.
 pub(crate) fn tempdir() -> tempfile::TempDir {
     #[cfg(unix)]
     return tempfile::tempdir().unwrap();
@@ -13,7 +14,7 @@ pub(crate) fn tempdir() -> tempfile::TempDir {
         let canonical = std::env::temp_dir()
             .canonicalize()
             .expect("canonicalize the temp directory");
-        // canonicalize returns a verbatim path, which requests refuse too
+        // Requests also refuse the verbatim path canonicalize returns
         let text = canonical.to_str().expect("the temp directory is Unicode");
         let long = text
             .strip_prefix(r"\\?\")
@@ -22,8 +23,8 @@ pub(crate) fn tempdir() -> tempfile::TempDir {
     }
 }
 
-/// Creates a directory link at `link` pointing to `target`; a symlink on
-/// Unix, a junction on Windows (junctions need no privilege).
+/// Creates a directory link at `link` pointing to `target`. The link is a
+/// Unix symlink or a Windows junction (junctions need no privilege).
 pub(crate) fn link_dir(target: &Path, link: &Path) {
     #[cfg(unix)]
     std::os::unix::fs::symlink(target, link).expect("create a directory symlink");
@@ -42,8 +43,8 @@ pub(crate) fn link_dir(target: &Path, link: &Path) {
     }
 }
 
-/// Creates a file symlink when this process may; Windows requires Developer
-/// Mode or elevation.
+/// Creates a file symlink when this process may and returns whether it did.
+/// Windows requires Developer Mode or elevation.
 pub(crate) fn link_file(target: &Path, link: &Path) -> bool {
     #[cfg(unix)]
     return std::os::unix::fs::symlink(target, link).is_ok();

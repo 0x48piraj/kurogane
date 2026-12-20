@@ -2,8 +2,7 @@
 //!
 //! `sandbox = true` changes the application layout on Windows. The application
 //! is built as a library and started through CEF's bootstrap. Linux uses the
-//! application executable directly, while macOS requires an application
-//! bundle.
+//! application executable directly. macOS requires an application bundle.
 //!
 //! The runtime checks the platform-specific requirements before starting a
 //! sandboxed application.
@@ -40,7 +39,7 @@ pub(crate) fn uses_bootstrap(app: &AppConfig) -> bool {
     app.sandbox && cfg!(target_os = "windows")
 }
 
-/// Returns the name the application takes on disk, without an extension.
+/// Returns the name the application takes on disk without an extension.
 ///
 /// A sandboxed crate has both a binary and a library target. The library is
 /// usually named apart from the binary so Cargo does not collide their debug
@@ -86,7 +85,7 @@ pub(crate) fn build_library(package: &Package, build_args: &[OsString]) -> Resul
     })
 }
 
-/// Finds the module Cargo reports building for the `cdylib` target `name`.
+/// Returns the module Cargo reports building for the `cdylib` target `name`.
 ///
 /// A `cdylib` is not an executable. Cargo lists it among the artifact's file
 /// names beside the import library it writes as `<name>.dll.lib`. The last
@@ -116,8 +115,8 @@ fn built_library(stdout: &[u8], name: &str) -> Option<PathBuf> {
     library
 }
 
-/// Returns the executable a bundle starts, CEF's windowed bootstrap loading
-/// `library`.
+/// Returns the executable a bundle starts (CEF's windowed bootstrap loading
+/// `library`).
 pub(crate) fn bundled(cef: &Path, library: PathBuf) -> Result<Executable> {
     Ok(Executable::Bootstrap {
         bootstrap: bootstrap_in(cef, Bootstrap::Windowed)?,
@@ -125,7 +124,8 @@ pub(crate) fn bundled(cef: &Path, library: PathBuf) -> Result<Executable> {
     })
 }
 
-/// Returns a bootstrap from the CEF installation, or says how to restore it.
+/// Returns `bootstrap` from the CEF installation at `cef` or says how to
+/// restore it.
 fn bootstrap_in(cef: &Path, bootstrap: Bootstrap) -> Result<PathBuf> {
     let path = bootstrap.path_in(cef);
 
@@ -187,7 +187,7 @@ pub(crate) fn run(
         )
     })?;
 
-    // Rebuilt every run, so it is copied rather than shared with the build
+    // Rebuilt every run; it is copied rather than shared with the build
     let installed = client_library_path(&exe);
 
     std::fs::copy(&library, &installed)
@@ -199,7 +199,7 @@ pub(crate) fn run(
     tui::step("Launching application");
     tui::blank();
 
-    // The staging is marked as a bundle's, so the application runs the runtime
+    // The staging is marked as a bundle's; the application runs the runtime
     // the bootstrap already loaded and the content staged with it
     let status = Command::new(&exe)
         .args(app_args)
@@ -209,7 +209,8 @@ pub(crate) fn run(
     Ok(status)
 }
 
-/// Directory a development run is staged into, beside the build output.
+/// Returns the directory beside the build output that a development run is
+/// staged into.
 fn staging_dir(artifact_dir: &Path) -> PathBuf {
     artifact_dir.join("sandbox")
 }
@@ -222,11 +223,11 @@ fn staging_dir(artifact_dir: &Path) -> PathBuf {
 /// bundle's fixed `content/` name makes a development run resolve it exactly
 /// as the bundle will.
 ///
-/// The staged assets share their storage with the project's, which is safe
+/// The staged assets share their storage with the project's. That is safe
 /// because an asset root is only ever read.
 ///
-/// Nothing is staged before the frontend has been built, because an
-/// application pointed at a dev server does not need it.
+/// Nothing is staged before the frontend has been built; an application
+/// pointed at a dev server does not need it.
 fn stage_frontend(project_root: &Path, app: &AppConfig, staging: &Path) -> Result<()> {
     let source = app
         .frontend_dist
@@ -234,7 +235,7 @@ fn stage_frontend(project_root: &Path, app: &AppConfig, staging: &Path) -> Resul
         .map(|dist| anchor_path(project_root, dist));
 
     // A distribution configured inside the staging directory is already where
-    // it needs to be, and clearing the destination would delete it
+    // it needs to be; clearing the destination would remove it
     if source
         .as_ref()
         .is_some_and(|source| source.starts_with(staging))
@@ -244,8 +245,8 @@ fn stage_frontend(project_root: &Path, app: &AppConfig, staging: &Path) -> Resul
 
     let content = staging.join("content");
 
-    // Rebuilt from the distribution each run, so a removed asset goes too,
-    // and so does the whole copy once there is no distribution to stage
+    // Rebuilt from the distribution each run. A removed asset goes too; the
+    // whole copy goes once there is no distribution to stage
     match std::fs::remove_dir_all(&content) {
         Ok(()) => {}
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
@@ -270,7 +271,7 @@ fn stage_frontend(project_root: &Path, app: &AppConfig, staging: &Path) -> Resul
 mod tests {
     use super::*;
 
-    /// A `compiler-artifact` message as Cargo writes it.
+    /// Returns a `compiler-artifact` message as Cargo writes it.
     fn artifact(name: &str, kinds: &[&str], filenames: &[&str]) -> String {
         serde_json::json!({
             "reason": "compiler-artifact",

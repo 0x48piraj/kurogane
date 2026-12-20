@@ -2,7 +2,7 @@
 //!
 //! AppKit runs a loop of its own while the user resizes a window or tracks a
 //! menu. A host's loop waits until it ends. A timer in the run loop's common
-//! modes fires inside it too, as cefclient's pump does.
+//! modes fires inside it too as cefclient's pump does.
 
 use std::cell::RefCell;
 use std::time::Duration;
@@ -19,7 +19,7 @@ use super::PumpSchedule;
 type Fire = Box<dyn Fn()>;
 
 define_class! {
-    /// Object the timer calls, which runs the closure.
+    /// Object the timer calls to run the closure.
     #[unsafe(super(NSObject))]
     #[thread_kind = MainThreadOnly]
     #[name = "KuroganeSuitePumpTimerTarget"]
@@ -35,8 +35,8 @@ define_class! {
     }
 }
 
-/// One-shot timer armed for the next deadline after each pump, firing in every
-/// mode of the main run loop, AppKit's own loops included.
+/// One-shot timer armed for the next deadline after each pump. It fires in
+/// every mode of the main run loop (AppKit's own loops included).
 ///
 /// Dropping it disarms it.
 pub struct PumpTimer {
@@ -46,8 +46,8 @@ pub struct PumpTimer {
 }
 
 impl PumpTimer {
-    /// Makes a timer that runs `fire` each time it fires. `fire` reaches the
-    /// host and calls [`pump_if_due`](Self::pump_if_due).
+    /// Timer that runs `fire` each time it fires. `fire` reaches the host and
+    /// calls [`pump_if_due`](Self::pump_if_due).
     pub fn new(mtm: MainThreadMarker, fire: impl Fn() + 'static) -> Self {
         let target = Target::alloc(mtm).set_ivars(Box::new(fire) as Fire);
         // SAFETY: NSObject's designated initializer on a freshly allocated
@@ -59,7 +59,7 @@ impl PumpTimer {
         }
     }
 
-    /// Pumps Chromium once a pump is due, then arms the timer for the next
+    /// Pumps Chromium once a pump is due and arms the timer for the next
     /// deadline.
     pub fn pump_if_due(&self, schedule: &PumpSchedule, runtime: &AppInstance) {
         // A pump inside another leaves the timer to the outer one
@@ -68,7 +68,7 @@ impl PumpTimer {
         }
     }
 
-    /// Arms the timer to fire once after `wait`, in place of an armed one.
+    /// Arms the timer to fire once after `wait` in place of an armed one.
     fn arm(&self, wait: Duration) {
         self.disarm();
         let target: &AnyObject = &self.target;

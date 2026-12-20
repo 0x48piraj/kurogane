@@ -1,5 +1,4 @@
-//! Property lists, as a macOS bundle's `Info.plist` files and its signing
-//! entitlements are written.
+//! Property lists of macOS `Info.plist` files and signing entitlements.
 //!
 //! A plist is built as data and written by one serializer. Every value a
 //! bundle declares is escaped the same way. A new key is one more entry.
@@ -31,12 +30,12 @@ impl From<bool> for Value {
     }
 }
 
-/// A dictionary, written in the order its keys were first set.
+/// A dictionary written in the order its keys were first set.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Dict(Vec<(String, Value)>);
 
-/// A key or value XML cannot carry. XML 1.0 has no form for most control
-/// characters, escaped or not.
+/// Why a key or value cannot be written as XML. XML 1.0 has no form for most
+/// control characters even when escaped.
 #[derive(Debug, Error, PartialEq, Eq)]
 #[error("the property list key {key:?} holds {character:?}, which a property list cannot")]
 pub struct PlistError {
@@ -59,7 +58,7 @@ impl Dict {
         self
     }
 
-    /// The value of `key`, if set.
+    /// Returns the value of `key` when set.
     #[cfg(test)]
     pub fn get(&self, key: &str) -> Option<&Value> {
         self.0
@@ -68,7 +67,8 @@ impl Dict {
             .map(|(_, value)| value)
     }
 
-    /// The XML property list, with the DOCTYPE Apple's tools write.
+    /// Returns the dictionary as an XML property list with the DOCTYPE Apple's
+    /// tools write.
     pub fn to_xml(&self) -> Result<String, PlistError> {
         let mut xml = String::from(
             "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
@@ -94,8 +94,8 @@ impl Dict {
     }
 }
 
-/// Escapes `text`, the value of `key` or the key itself, for XML character
-/// data, refusing a character XML 1.0 cannot carry.
+/// Returns `text` (the value of `key` or the key itself) as XML character
+/// data. A character XML 1.0 cannot carry is refused.
 fn escape(key: &str, text: &str) -> Result<String, PlistError> {
     let mut escaped = String::with_capacity(text.len());
     for c in text.chars() {

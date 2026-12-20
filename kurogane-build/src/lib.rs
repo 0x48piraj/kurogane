@@ -1,19 +1,18 @@
 //! Build-time setup for Kurogane applications.
 //!
-//! An application's `build.rs` calls [`build`] from its `main`, with
-//! `kurogane-build` among its build dependencies.
+//! An application lists `kurogane-build` among its build dependencies and
+//! calls [`build`] from the `main` of its `build.rs`.
 
 /// Prepares the package's executables for Chromium on the target platform.
 ///
-/// On Windows with the MSVC toolchain it embeds the application manifest CEF's
-/// own executables carry, through [`tanso_build::embed_windows_manifest`].
-/// Without it Windows tells Chromium it runs on Windows 8. Elsewhere it does
-/// nothing.
+/// Windows MSVC builds get the application manifest CEF's own executables
+/// carry; [`tanso_build::embed_windows_manifest`] embeds it. Without it
+/// Windows tells Chromium it runs on Windows 8. Elsewhere it does nothing.
 ///
 /// # Panics
 ///
-/// Panics outside a build script, where Cargo sets no `OUT_DIR`, or when the
-/// manifest cannot be written there.
+/// For a call outside a build script (Cargo sets no `OUT_DIR` there) or a
+/// manifest that cannot be written to `OUT_DIR`.
 pub fn build() {
     tanso_build::embed_windows_manifest();
 }

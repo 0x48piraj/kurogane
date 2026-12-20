@@ -20,25 +20,25 @@ use std::collections::HashMap;
 use crate::ipc::envelope::{FLAG_OPAQUE_CONTEXT, SUB_RPC, SUB_STREAM};
 use crate::ipc::FrameId;
 
-/// A V8 context, or a stand-in in tests.
+/// V8 context or a stand-in in tests.
 pub(crate) trait ContextHandle: Clone {
     fn same(&self, other: &Self) -> bool;
 }
 
-/// The callbacks a page supplies when it opens a stream.
+/// Callbacks a page supplies when it opens a stream.
 pub(crate) struct StreamSink<V> {
     pub(crate) data: V,
     pub(crate) end: V,
     pub(crate) error: V,
 }
 
-/// What a context left open when its page left, by id.
+/// What a context left open by id when its page left.
 pub(crate) struct Returned<V> {
-    /// Requests in flight with their subsystem and promise, taken.
+    /// Taken requests in flight with their subsystem and promise.
     pub(crate) requests: Vec<(i32, u8, V)>,
-    /// Open streams with their error callback, taken.
+    /// Taken open streams with their error callback.
     pub(crate) streams: Vec<(i32, V)>,
-    /// Subscriptions with their event name, kept.
+    /// Kept subscriptions with their event name.
     pub(crate) subscriptions: Vec<(i32, String)>,
 }
 
@@ -96,8 +96,8 @@ impl<C: ContextHandle, V: Clone> Registry<C, V> {
         }
     }
 
-    /// Records a new context of `frame`; `opaque` when its document has an
-    /// opaque origin (a sandboxed frame).
+    /// Records a new context of `frame`. `opaque` is true when its document
+    /// has an opaque origin (a sandboxed frame).
     pub(crate) fn context_created(&mut self, context: C, frame: FrameId, opaque: bool) {
         self.contexts.retain(|known| !known.context.same(&context));
         self.contexts.push(Known {
@@ -118,13 +118,13 @@ impl<C: ContextHandle, V: Clone> Registry<C, V> {
             .retain(|_, (owner, _)| !owner.context.same(context));
     }
 
-    /// Whether `context` was recorded as a document whose own origin is
-    /// opaque.
+    /// Returns whether `context` was recorded as a document whose own origin
+    /// is opaque.
     pub(crate) fn is_opaque(&self, context: &C) -> bool {
         self.known(context).is_some_and(|known| known.opaque)
     }
 
-    /// Returns the envelope flags and the frame of a context's messages, from
+    /// Returns the envelope flags and the frame of `context`'s messages from
     /// one lookup. An unknown context sends nothing.
     pub(crate) fn sender(&self, context: &C) -> Option<(u8, FrameId)> {
         let known = self.known(context)?;
@@ -132,7 +132,7 @@ impl<C: ContextHandle, V: Clone> Registry<C, V> {
     }
 
     /// Registers a call's promise and returns its id, its envelope flags and
-    /// its frame, from one lookup of the context.
+    /// its frame from one lookup of the context.
     pub(crate) fn register_rpc(&mut self, context: &C, promise: V) -> Option<(i32, u8, FrameId)> {
         let known = self.known(context)?;
         let flags = known.flags();
@@ -164,8 +164,8 @@ impl<C: ContextHandle, V: Clone> Registry<C, V> {
         self.pending.remove(&id);
     }
 
-    /// Cancels a pending request, only for the context that made it. Returns
-    /// its promise and subsystem.
+    /// Cancels pending request `id` when `current` made it. Returns its
+    /// promise and subsystem.
     pub(crate) fn cancel(&mut self, id: i32, current: &C) -> Option<(V, u8)> {
         let (owner, _) = self.pending.get(&id)?;
         if !owner.context.same(current) {
@@ -190,7 +190,7 @@ impl<C: ContextHandle, V: Clone> Registry<C, V> {
         }
     }
 
-    /// Marks stream `id` opened, which makes its callbacks live. Returns the
+    /// Marks stream `id` opened and makes its callbacks live. Returns the
     /// open promise.
     pub(crate) fn stream_opened(&mut self, id: i32, addressed: &FrameId) -> Option<(C, V)> {
         let (owner, promise, sink) = self.take_stream_open(id, addressed)?;
@@ -199,7 +199,8 @@ impl<C: ContextHandle, V: Clone> Registry<C, V> {
         Some((context, promise))
     }
 
-    /// A stream failed to open; returns the open promise.
+    /// Takes the open promise of stream `id` of `addressed` that failed to
+    /// open.
     pub(crate) fn stream_open_failed(&mut self, id: i32, addressed: &FrameId) -> Option<(C, V)> {
         self.take_stream_open(id, addressed)
             .map(|(owner, promise, _)| (owner.context, promise))
@@ -220,20 +221,20 @@ impl<C: ContextHandle, V: Clone> Registry<C, V> {
         }
     }
 
-    /// The data callback of an open stream of `addressed`. A stream still
-    /// opening receives nothing. The browser acknowledges an open first.
+    /// Returns the data callback of open stream `id` of `addressed`. A stream
+    /// still opening receives nothing. The browser acknowledges an open first.
     pub(crate) fn stream_data(&self, id: i32, addressed: &FrameId) -> Option<(C, V)> {
         let (owner, sink) = self.streams.get(&id)?;
         (owner.frame == *addressed).then(|| (owner.context.clone(), sink.data.clone()))
     }
 
-    /// Closes a stream of `addressed`; returns its end callback.
+    /// Closes stream `id` of `addressed`. Returns its end callback.
     pub(crate) fn stream_end(&mut self, id: i32, addressed: &FrameId) -> Option<(C, V)> {
         self.take_stream(id, addressed)
             .map(|(context, sink)| (context, sink.end))
     }
 
-    /// Fails a stream of `addressed`; returns its error callback.
+    /// Fails stream `id` of `addressed`. Returns its error callback.
     pub(crate) fn stream_error(&mut self, id: i32, addressed: &FrameId) -> Option<(C, V)> {
         self.take_stream(id, addressed)
             .map(|(context, sink)| (context, sink.error))
@@ -249,15 +250,15 @@ impl<C: ContextHandle, V: Clone> Registry<C, V> {
             .map(|(owner, sink)| (owner.context, sink))
     }
 
-    /// Whether `current` opened the (open) stream `id`.
+    /// Returns whether `current` opened the open stream `id`.
     pub(crate) fn owns_stream(&self, id: i32, current: &C) -> bool {
         self.streams
             .get(&id)
             .is_some_and(|(owner, _)| owner.context.same(current))
     }
 
-    /// Closes the open stream `id` the page fails, only for the context that
-    /// opened it. Returns whether it was open.
+    /// Closes the open stream `id` the page fails when `current` opened it.
+    /// Returns whether it was open.
     pub(crate) fn fail_stream(&mut self, id: i32, current: &C) -> bool {
         self.owns_stream(id, current) && self.streams.remove(&id).is_some()
     }
@@ -285,8 +286,8 @@ impl<C: ContextHandle, V: Clone> Registry<C, V> {
         Some(id)
     }
 
-    /// Removes a subscription, only for the context that made it; returns
-    /// its event name.
+    /// Removes subscription `id` when `current` made it. Returns its event
+    /// name.
     pub(crate) fn unsubscribe(&mut self, id: i32, current: &C) -> Option<String> {
         let (owner, _) = self.events.get(&id)?;
         if !owner.context.same(current) {
@@ -295,14 +296,14 @@ impl<C: ContextHandle, V: Clone> Registry<C, V> {
         self.events.remove(&id).map(|(_, sub)| sub.event)
     }
 
-    /// The callback of subscription `id`, if `addressed` made it.
+    /// Returns the callback of subscription `id` when `addressed` made it.
     pub(crate) fn event(&self, id: i32, addressed: &FrameId) -> Option<(C, V)> {
         let (owner, sub) = self.events.get(&id)?;
         (owner.frame == *addressed).then(|| (owner.context.clone(), sub.callback.clone()))
     }
 
-    /// The browser refused subscription `id` of `addressed`; removes it and
-    /// returns its `onError`.
+    /// Removes subscription `id` of `addressed` the browser refused. Returns
+    /// its `onError`.
     pub(crate) fn refused(&mut self, id: i32, addressed: &FrameId) -> Option<(C, Option<V>)> {
         match self.events.get(&id) {
             Some((owner, _)) if owner.frame == *addressed => {}
@@ -314,8 +315,7 @@ impl<C: ContextHandle, V: Clone> Registry<C, V> {
     }
 
     /// Takes the requests and streams `context` left open and lists its
-    /// subscriptions, each in id order, for a page back from the
-    /// back-forward cache.
+    /// subscriptions in id order for a page back from the back-forward cache.
     pub(crate) fn returned(&mut self, context: &C) -> Returned<V> {
         let mut requests: Vec<_> = owned_ids(&self.pending, context)
             .into_iter()
@@ -358,7 +358,7 @@ impl<C: ContextHandle, V: Clone> Registry<C, V> {
         })
     }
 
-    /// The next id in use by no kind of entry.
+    /// Allocates the next id that no kind of entry uses.
     fn allocate(&mut self) -> i32 {
         loop {
             let id = self.next_id;
@@ -382,9 +382,7 @@ fn owned_ids<C: ContextHandle, T>(entries: &HashMap<i32, (Owner<C>, T)>, context
         .collect()
 }
 
-/// Returns a process-specific starting ID.
-///
-/// Uses `RandomState` to randomize the starting point.
+/// Returns a process-specific starting ID drawn from `RandomState`.
 fn random_start() -> i32 {
     use std::hash::{BuildHasher, RandomState};
     let seed = RandomState::new().hash_one(std::process::id());
@@ -419,7 +417,8 @@ mod tests {
         }
     }
 
-    /// Frames A and B, one context each, both in this renderer process.
+    /// Registry of frames A and B with one context each in this renderer
+    /// process.
     fn two_frames() -> Registry<Ctx, Values> {
         let mut registry = Registry::new();
         registry.context_created(Ctx(1), frame("A"), false);
@@ -451,7 +450,7 @@ mod tests {
     fn stream_callbacks_are_bound_at_open_and_reach_only_their_frame() {
         let mut r = two_frames();
         let id = r.register_stream_open(&Ctx(1), "open", sink()).unwrap();
-        // Nothing but the acknowledgement reaches a stream still opening
+        // Nothing but the acknowledgment reaches a stream still opening
         assert!(r.stream_data(id, &frame("A")).is_none());
         assert!(r.stream_end(id, &frame("A")).is_none());
         assert!(r.stream_opened(id, &frame("B")).is_none());

@@ -1,9 +1,9 @@
 //! Pacing of a page's messages in flight to the browser.
 //!
-//! Queued messages leave once they are at least as many as those in flight,
-//! so the browser starts on a round's first messages while the page makes
-//! the rest. The browser's answers take messages out of flight. Nothing
-//! waits on a time.
+//! Queued messages leave once they are at least as many as those in flight.
+//! The browser starts on a round's first messages while the page makes the
+//! rest. The browser's answers take messages out of flight. Nothing waits on
+//! a time.
 
 use std::collections::VecDeque;
 
@@ -12,11 +12,11 @@ use crate::ipc::envelope::FLAG_ANSWERS;
 /// How a message is closed once it leaves.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Closing {
-    /// One call that left with nothing in flight, closed by its reply.
+    /// One call that left with nothing in flight and is closed by its reply.
     Reply(u32),
-    /// One other message that left with nothing in flight, closed by the
-    /// first answers to a message sent after it, since the browser handles a
-    /// frame's messages in order.
+    /// One other message that left with nothing in flight. The first answers
+    /// to a message sent after it close it; the browser handles a frame's
+    /// messages in order.
     Unasked,
     /// Closed by the browser's answers.
     Answers,
@@ -31,19 +31,19 @@ impl Closing {
     }
 }
 
-/// The message that left with nothing else in flight.
+/// Message that left with nothing else in flight.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Alone {
     Call(u32),
     Message,
 }
 
-/// Messages in flight, which decide when queued messages leave.
+/// Messages in flight that decide when queued messages leave.
 #[derive(Default)]
 pub(crate) struct Pacing {
-    /// The message that left with nothing else in flight, until it closes.
+    /// Message that left with nothing else in flight until it closes.
     alone: Option<Alone>,
-    /// Messages of each message that asked for answers, oldest first.
+    /// Messages of each message that asked for answers (oldest first).
     unanswered: VecDeque<u32>,
 }
 
@@ -52,8 +52,8 @@ impl Pacing {
         u32::from(self.alone.is_some()) + self.unanswered.iter().sum::<u32>()
     }
 
-    /// Returns whether `queued` messages leave now, `full` when their batch
-    /// takes no more.
+    /// Returns whether `queued` messages leave now. `full` is true when their
+    /// batch takes no more.
     pub(crate) fn due(&self, queued: u32, full: bool) -> bool {
         queued > 0 && (full || queued >= self.in_flight())
     }
@@ -79,8 +79,8 @@ impl Pacing {
         }
     }
 
-    /// Records answers that close the `closes` oldest messages that asked,
-    /// and a lone message older than any of them.
+    /// Records answers that close the `closes` oldest messages that asked and
+    /// a lone message older than any of them.
     pub(crate) fn closed(&mut self, closes: u32) {
         if closes == 0 {
             return;
@@ -104,8 +104,9 @@ impl Pacing {
 mod tests {
     use super::*;
 
-    /// Queues messages one at a time with nothing answered, as a burst does,
-    /// and returns the sizes of those that left. `calls` when they are calls.
+    /// Queues messages one at a time with nothing answered the way a burst
+    /// does. Returns the sizes of those that left. `calls` is true when they
+    /// are calls.
     fn burst(pacing: &mut Pacing, messages: u32, first_id: u32, calls: bool) -> Vec<u32> {
         let mut sizes = Vec::new();
         let mut queued = 0;
@@ -214,7 +215,7 @@ mod tests {
         // A long-poll leaves alone and is never answered
         pacing.sent(1, Closing::Reply(1));
         assert!(pacing.due(1, false));
-        // Another message leaves asking for answers, a third waits for them
+        // Another message leaves asking for answers; a third waits for them
         pacing.sent(1, Closing::Answers);
         assert!(!pacing.due(1, false));
         pacing.closed(1);

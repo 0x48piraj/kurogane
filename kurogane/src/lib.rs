@@ -9,6 +9,7 @@
 #![deny(unused_variables)]
 #![deny(dead_code)]
 
+mod pump;
 mod runtime;
 mod spec;
 mod acl;
@@ -68,10 +69,10 @@ pub use error::{CefLocation, ConfigError, RuntimeError};
 pub use acl::{Origin, OriginError};
 pub use app::App;
 pub use resources::resource_dir;
-/// Window-handle traits [`AppInstance::create_child_browser`] takes, at the
+/// Window-handle traits [`AppInstance::create_child_browser`] takes at the
 /// version Kurogane uses. A host passes its window as it is.
 pub use raw_window_handle;
-/// tanso, Kurogane's CEF bindings, at the revision Kurogane is built with.
+/// CEF bindings (tanso) at the revision Kurogane is built with.
 pub use tanso;
 
 /// What Kurogane's macros expand to. Not a public API.
@@ -88,11 +89,13 @@ pub use new_window::{NewWindowDecision, NewWindowKind, NewWindowRequest};
 #[cfg(target_os = "linux")]
 pub use offscreen::DmabufPlane;
 #[cfg(feature = "gpu-frames")]
-pub use offscreen::{GpuAdapter, GpuChoice, GpuFrame, GpuFrames, SlotId};
 pub use offscreen::{
-    CursorImage, InputPurpose, KeyInput, Layer, MouseCursor, OffscreenBrowser, OffscreenEvent,
-    OffscreenEvents, OffscreenOptions, Pacing, PixelFrame, PixelRect, PointerButton,
-    SharedTextureFrame, TextureFormat, WheelDelta,
+    GpuAdapter, GpuChoice, GpuFrame, GpuFrames, GpuFramesError, GpuFramesErrorKind, SlotId,
+};
+pub use offscreen::{
+    CursorImage, FrameSink, InputPurpose, KeyInput, Layer, MouseCursor, OffscreenBrowser,
+    OffscreenEvent, OffscreenEvents, OffscreenOptions, Pacing, PixelFrame, PixelRect,
+    PointerButton, SharedTextureFrame, TextureFormat, WheelDelta,
 };
 pub use navigation::{NavigationDecision, NavigationRequest};
 pub use keyboard::{LogicalKey, PhysicalCode};

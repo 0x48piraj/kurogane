@@ -4,20 +4,20 @@
 //! notifications, the clipboard and the rest of the web's permissions.
 //!
 //! CEF asks in two ways. A camera, a microphone or the screen
-//! (`getUserMedia`, `getDisplayMedia`) comes to
-//! OnRequestMediaAccessPermission, whose answer is for that one request.
-//! Nothing is remembered. Everything else comes to OnShowPermissionPrompt,
-//! the answer to Chromium's prompt. Chromium remembers it in the profile for a
-//! web site (http, https). That site's later requests never come back. For
-//! the application's own scheme it remembers nothing. A grant that must still
-//! hold later (to show a notification or read the location) is then not
+//! (`getUserMedia` and `getDisplayMedia`) comes to
+//! OnRequestMediaAccessPermission; its answer is for that one request.
+//! Nothing is remembered. Everything else comes to OnShowPermissionPrompt
+//! (the answer to Chromium's prompt). Chromium remembers it in the profile for
+//! a web site (http or https). That site's later requests never come back.
+//! For the application's own scheme it remembers nothing. A grant that must
+//! still hold later (to show a notification or read the location) is then not
 //! there.
 //!
-//! A window left unanswered shows Chromium's own prompt, which every later
-//! request waits behind. An embedded browser left unanswered denies devices
-//! and leaves every other request pending forever. Kurogane answers each
-//! request in both. The application's
-//! [`App::on_permission`](crate::App::on_permission) hook decides, now or
+//! A window left unanswered shows Chromium's own prompt. Every later request
+//! waits behind it. An embedded browser left unanswered denies devices and
+//! leaves every other request pending forever. Kurogane answers each request
+//! in both. The application's
+//! [`App::on_permission`](crate::App::on_permission) hook decides now or
 //! later through a [`PermissionResponder`]. Anything it does not allow is
 //! denied.
 
@@ -36,7 +36,7 @@ use crate::acl::Origin;
 use crate::browser_registry::BrowserId;
 use crate::runtime::{AppHandle, RuntimeServices};
 
-/// What a page asks for, in a [`PermissionRequest`].
+/// What a page asks for in a [`PermissionRequest`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum Permission {
@@ -47,9 +47,9 @@ pub enum Permission {
     /// A picture of the screen (`getDisplayMedia`). There is no picker; once
     /// allowed the page records the whole screen.
     ScreenVideo,
-    /// The sound the system plays, with a picture of the screen.
+    /// Sound the system plays along with a picture of the screen.
     ScreenAudio,
-    /// The device's location (`navigator.geolocation`).
+    /// Device's location (`navigator.geolocation`).
     Geolocation,
     /// Showing notifications (`Notification.requestPermission`).
     Notifications,
@@ -71,19 +71,19 @@ pub enum Permission {
     /// An embedded site's own cookies and storage inside another site's
     /// page (`document.requestStorageAccess`).
     StorageAccess,
-    /// A site's own cookies and storage inside the pages of other sites,
-    /// asked for by the site itself (`requestStorageAccessFor`).
+    /// A site's own cookies and storage inside the pages of other sites as
+    /// the site itself asks (`requestStorageAccessFor`).
     TopLevelStorageAccess,
     /// More disk space for the site's storage.
     DiskQuota,
-    /// The fonts installed on the system (`queryLocalFonts`).
+    /// Fonts installed on the system (`queryLocalFonts`).
     LocalFonts,
     /// Signing in with the site as an identity provider (FedCM).
     IdentityProvider,
     /// Whether the user is idle (`IdleDetector`).
     IdleDetection,
-    /// Keys the system would otherwise take, such as Alt+Tab
-    /// (`navigator.keyboard.lock`).
+    /// Keys the system would otherwise take (`navigator.keyboard.lock`).
+    /// Alt+Tab is one.
     KeyboardLock,
     /// Holding the pointer inside the page (`requestPointerLock`).
     PointerLock,
@@ -93,7 +93,7 @@ pub enum Permission {
     RegisterProtocolHandler,
     /// Installing the site as an app.
     WebAppInstallation,
-    /// The screens' layout and placing windows on them
+    /// Screens' layout and placing windows on them
     /// (`getScreenDetails`).
     WindowManagement,
     /// Writing to files and folders the user picked (File System Access).
@@ -107,13 +107,13 @@ pub enum Permission {
 }
 
 impl Permission {
-    /// Returns where Chromium remembers its answer to a prompt about it, as
-    /// its permissions code maps each request type to a setting
-    /// (`RequestTypeToContentSettingsType`), geolocation in either of its
-    /// two settings. Every one is registered on every desktop platform but
-    /// the one listed for Windows alone. CEF hands a setting Chromium does
-    /// not register to a CHECK, which ends the browser process. A camera, a
-    /// microphone and the screen asked for by a page's call are never
+    /// Returns where Chromium remembers its answer to a prompt about it.
+    /// Chromium's permissions code maps each request type to a setting
+    /// (`RequestTypeToContentSettingsType`); geolocation goes in either of
+    /// its two settings. Every one is registered on every desktop platform
+    /// but the one listed for Windows alone. CEF hands a setting Chromium
+    /// does not register to a CHECK that ends the browser process. A camera,
+    /// a microphone and the screen asked for by a page's call are never
     /// remembered; the first two are listed for their prompts.
     fn remembered_in(self) -> &'static [Setting] {
         match self {
@@ -228,7 +228,8 @@ const MEDIA: [(u32, Permission); 4] = [
 ];
 
 /// What each bit of Chromium's prompt asks for. Its prompt for multiple
-/// downloads is the download policy's (`crate::downloads`), not here.
+/// downloads is the download policy's (`crate::downloads`) and not listed
+/// here.
 const PROMPT: [(u32, Permission); 28] = [
     (
         Prompt::CEF_PERMISSION_TYPE_CAMERA_STREAM as u32,
@@ -344,10 +345,10 @@ const PROMPT: [(u32, Permission); 28] = [
     ),
 ];
 
-/// The prompt for multiple downloads, which the download policy answers.
+/// Prompt for multiple downloads the download policy answers.
 const MULTIPLE_DOWNLOADS: u32 = Prompt::CEF_PERMISSION_TYPE_MULTIPLE_DOWNLOADS as u32;
 
-/// Returns the kinds `bits` names by `table` (each once, in the table's
+/// Returns the kinds `bits` names by `table` (each once in the table's
 /// order) and the bits the table does not know.
 fn read(bits: u32, table: &[(u32, Permission)]) -> (Vec<Permission>, u32) {
     let mut kinds = Vec::new();
@@ -363,23 +364,23 @@ fn read(bits: u32, table: &[(u32, Permission)]) -> (Vec<Permission>, u32) {
     (kinds, bits & !known)
 }
 
-/// Gives each request the id its deferred answer finds it by.
+/// Counter giving each request the id its deferred answer finds it by.
 static NEXT_REQUEST: AtomicU64 = AtomicU64::new(1);
 
-/// A page asking for a device or a permission, passed to
-/// [`App::on_permission`](crate::App::on_permission).
+/// Page's request for a device or a permission that
+/// [`App::on_permission`](crate::App::on_permission) receives.
 #[derive(Debug)]
 pub struct PermissionRequest {
     origin: Origin,
     permissions: Vec<Permission>,
     browser: Option<BrowserId>,
-    /// Bits CEF set that Kurogane does not know (a kind a newer CEF added)
+    /// Bits CEF set that Kurogane does not know (a kind a newer CEF added).
     unknown: u32,
     ticket: Arc<Ticket>,
 }
 
 impl PermissionRequest {
-    /// A request for a camera, a microphone or the screen.
+    /// Request for a camera, a microphone or the screen.
     pub(crate) fn media(
         app: &AppHandle,
         origin_url: &str,
@@ -389,7 +390,7 @@ impl PermissionRequest {
         Self::new(app, origin_url, read(bits, &MEDIA), browser)
     }
 
-    /// The request of Chromium's prompt.
+    /// Request of Chromium's prompt.
     pub(crate) fn prompt(
         app: &AppHandle,
         origin_url: &str,
@@ -424,27 +425,27 @@ impl PermissionRequest {
         }
     }
 
-    /// The origin that asks. It is the page's, or a frame's inside it when
-    /// the frame asks.
+    /// Origin that asks. It is the page's or a frame's inside it when the
+    /// frame asks.
     pub fn origin(&self) -> &Origin {
         &self.origin
     }
 
-    /// What the request asks for, all of it together. A page asking for a
-    /// camera and a microphone at once is granted both or neither.
+    /// What the request asks for as one whole. A page asking for a camera
+    /// and a microphone at once is granted both or neither.
     pub fn permissions(&self) -> &[Permission] {
         &self.permissions
     }
 
-    /// The browser of the page that asks.
+    /// Browser of the page that asks.
     pub fn browser(&self) -> Option<BrowserId> {
         self.browser
     }
 
-    /// A responder that answers this request later, from any thread, once
-    /// the hook returns [`PermissionDecision::Later`] (after asking the
-    /// user, for example). The responder does nothing after any other
-    /// answer from the hook.
+    /// Responder that answers this request later from any thread once the
+    /// hook returns [`PermissionDecision::Later`] (after asking the user for
+    /// example). The responder does nothing after any other answer from the
+    /// hook.
     pub fn responder(&self) -> PermissionResponder {
         PermissionResponder {
             ticket: Arc::clone(&self.ticket),
@@ -461,8 +462,8 @@ impl PermissionRequest {
     }
 }
 
-/// Answers a [`PermissionRequest`] the hook left for later
-/// ([`PermissionDecision::Later`]), from any thread.
+/// Handle that answers a [`PermissionRequest`] the hook left for later
+/// ([`PermissionDecision::Later`]) from any thread.
 ///
 /// A request is answered once; the first answer counts. Dropping every
 /// responder of a request without answering denies it. An answer that comes
@@ -516,13 +517,14 @@ struct Ticket {
 }
 
 impl Ticket {
-    /// Takes the request's one answer. Returns true the first time only.
+    /// Claims the request's one answer. Returns whether this is the first
+    /// claim.
     fn claim(&self) -> bool {
         !self.answered.swap(true, Ordering::AcqRel)
     }
 
-    /// Brings the answer to the request's callback, on the UI thread, where
-    /// the request waits since the hook returned (`hold`).
+    /// Brings the answer to the request's callback on the UI thread. The
+    /// request waits there from the moment the hook returned (`hold`).
     fn answer(&self, allow: bool) {
         if !self.claim() {
             return;
@@ -536,7 +538,7 @@ impl Ticket {
             return;
         }
         let mut task = AnswerTask::new(app, browser, self.id, allow);
-        if post_task(ThreadId::UI, &mut task) == 0 {
+        if !crate::pump::post_ui(&mut task) {
             debug!("[permission] CEF refused the answer to request {}", self.id);
         }
     }
@@ -565,7 +567,7 @@ wrap_task! {
     }
 }
 
-/// The answer of [`App::on_permission`](crate::App::on_permission).
+/// Answer of [`App::on_permission`](crate::App::on_permission).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 #[non_exhaustive]
 pub enum PermissionDecision {
@@ -573,15 +575,15 @@ pub enum PermissionDecision {
     #[default]
     Default,
 
-    /// Grants everything the request asks for.
+    /// Everything the request asks for is granted.
     Allow,
 
-    /// Grants nothing.
+    /// Nothing is granted.
     Deny,
 
     /// The [`PermissionResponder`] the hook took with
     /// [`PermissionRequest::responder`] answers later; the page waits until
-    /// then. Without a responder kept, the request is denied at once.
+    /// then. The request is denied at once when no responder is kept.
     Later,
 }
 
@@ -590,14 +592,14 @@ pub enum PermissionDecision {
 pub(crate) enum Answer {
     Allow,
     Deny,
-    /// The request waits for its responder (`hold`)
+    /// The request waits for its responder (`hold`).
     Later,
 }
 
-/// Asks the application's hook about `request` when `ask` holds (not for
-/// Chromium's own browsers, DevTools' included) and settles what Kurogane
-/// does. Runs on CEF's UI thread with no lock held. A hook that panics
-/// denies the request, as does a kind Kurogane does not know.
+/// Returns what Kurogane does with `request`. The application's hook is
+/// asked when `ask` holds (never for Chromium's own browsers including
+/// DevTools). Runs on CEF's UI thread with no lock held. A hook that panics
+/// denies the request and so does a kind Kurogane does not know.
 pub(crate) fn decide(app: &AppHandle, request: &PermissionRequest, ask: bool) -> Answer {
     let answer = if request.unknown != 0 {
         warn!(
@@ -629,7 +631,7 @@ pub(crate) fn decide(app: &AppHandle, request: &PermissionRequest, ask: bool) ->
             }
         }
     };
-    // Answered now: a responder's answer finds nothing to answer
+    // Answered now; a responder's answer finds nothing to answer
     if answer != Answer::Later {
         request.ticket.claim();
     }
@@ -647,7 +649,7 @@ fn resolve(request: &PermissionRequest, decision: PermissionDecision) -> Answer 
             );
             Answer::Deny
         }
-        // A responder is out, or answered already and on its way
+        // A responder is out or answered already and on its way
         PermissionDecision::Later
             if Arc::strong_count(&request.ticket) > 1 || !request.ticket.claim() =>
         {
@@ -663,16 +665,16 @@ fn resolve(request: &PermissionRequest, decision: PermissionDecision) -> Answer 
     }
 }
 
-/// A request waiting for its responder, with the callback that answers it.
+/// Request waiting for its responder with the callback that answers it.
 pub(crate) enum Pending {
-    /// A camera, a microphone or the screen, granted only while the frame
-    /// that asked is still there
+    /// A camera, a microphone or the screen. It is granted only while the
+    /// frame that asked is still there.
     Media {
         callback: MediaAccessCallback,
         requested: u32,
         frame: Option<Frame>,
     },
-    /// Chromium's prompt `prompt`
+    /// Chromium's prompt `prompt`.
     Prompt {
         callback: PermissionPromptCallback,
         prompt: u64,
@@ -697,8 +699,8 @@ impl Pending {
     }
 }
 
-/// Returns the answer to Chromium's prompt. Chromium remembers either one
-/// for a web site.
+/// Returns `allow` as the answer to Chromium's prompt. Chromium remembers
+/// either one for a web site.
 pub(crate) fn prompt_result(allow: bool) -> PermissionRequestResult {
     use tanso::sys::cef_permission_request_result_t as Outcome;
     PermissionRequestResult::from(if allow {
@@ -708,8 +710,8 @@ pub(crate) fn prompt_result(allow: bool) -> PermissionRequestResult {
     })
 }
 
-/// The requests of one browser waiting for their responders; they go with
-/// the browser, which denies them.
+/// Requests of one browser waiting for their responders. They go with the
+/// browser; its close denies them.
 #[derive(Default)]
 pub(crate) struct PendingPermissions {
     waiting: Vec<(u64, Pending)>,
@@ -728,7 +730,7 @@ impl PendingPermissions {
         Some(self.waiting.swap_remove(index).1)
     }
 
-    /// Takes the request of Chromium's prompt `prompt`, which Chromium took
+    /// Takes the request of Chromium's prompt `prompt` once Chromium took it
     /// down (answered or gone with its page).
     pub(crate) fn prompt_ended(&mut self, prompt: u64) -> Option<Pending> {
         let index = self
@@ -738,7 +740,7 @@ impl PendingPermissions {
         Some(self.waiting.swap_remove(index).1)
     }
 
-    /// Every request still waiting, for the browser's close to deny.
+    /// Takes every request still waiting for the browser's close to deny.
     pub(crate) fn take_all(&mut self) -> Vec<Pending> {
         self.waiting.drain(..).map(|(_, pending)| pending).collect()
     }
@@ -765,9 +767,10 @@ pub(crate) fn hold(
     }
 }
 
-/// Answers request `id` of `browser`, if it still waits. UI thread.
+/// Answers request `id` of `browser` when it still waits. Runs on the UI
+/// thread.
 fn answer_held(app: &AppHandle, browser: BrowserId, id: u64, allow: bool) {
-    // The guard ends with the statement, before CEF is called
+    // The guard ends with the statement before CEF is called
     let pending = app
         .registry()
         .browsers
@@ -807,18 +810,19 @@ pub(crate) fn forget_on_ui(app: &AppHandle, origin: &Origin) {
         forget(app, origin);
     } else {
         let mut task = ForgetTask::new(app.clone(), origin.clone());
-        if post_task(ThreadId::UI, &mut task) == 0 {
+        if !crate::pump::post_ui(&mut task) {
             debug!("[permission] CEF refused to forget {origin}'s permissions");
         }
     }
 }
 
 /// Clears every answer Chromium remembers for `origin` in the profile of
-/// every browser. It also clears its record of prompts dismissed or ignored,
-/// from which it would block the site on its own. UI thread.
+/// every browser. It also clears Chromium's record of prompts dismissed or
+/// ignored; Chromium would block the site on its own from that record. Runs
+/// on the UI thread.
 fn forget(app: &AppHandle, origin: &Origin) {
     let url = CefString::from(origin.to_string().as_str());
-    // The guard ends with the statement, before CEF is called
+    // The guard ends with the statement before CEF is called
     let browsers: Vec<Browser> = app
         .registry()
         .browsers
@@ -838,9 +842,9 @@ fn forget(app: &AppHandle, origin: &Origin) {
             contexts.push(context);
         }
     }
-    // Each setting cleared as a website setting, which every permission
-    // setting also is: clearing a setting this way takes no CHECK the
-    // content settings call takes, which geolocation's second setting fails.
+    // Each setting is cleared as a website setting (every permission
+    // setting also is one). Clearing it this way skips the CHECK of the
+    // content settings call; geolocation's second setting fails that CHECK.
     // The record of dismissed and ignored prompts goes too
     let settings = PROMPT
         .iter()
@@ -936,7 +940,7 @@ mod tests {
         assert_eq!(resolve(&asked, PermissionDecision::Allow), Answer::Allow);
         assert_eq!(resolve(&asked, PermissionDecision::Deny), Answer::Deny);
         assert_eq!(resolve(&asked, PermissionDecision::Default), Answer::Deny);
-        // No responder kept: denied now, and the request is answered
+        // With no responder kept the request is denied now and answered
         assert_eq!(resolve(&asked, PermissionDecision::Later), Answer::Deny);
         assert!(!asked.ticket.claim());
 
@@ -947,8 +951,8 @@ mod tests {
         responder.allow();
         assert!(!kept.ticket.claim());
 
-        // A responder that answered before the hook returned: its answer is
-        // on its way
+        // A responder answered before the hook returned; its answer is on
+        // its way
         let early = request(&app, vec![Permission::Microphone]);
         early.responder().deny();
         assert_eq!(resolve(&early, PermissionDecision::Later), Answer::Later);

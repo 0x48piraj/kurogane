@@ -4,13 +4,13 @@
 //! attachment, a link with a `download` attribute or a `blob:` or `data:`
 //! export.
 //!
-//! Chromium would save every download silently into the user's Downloads
-//! folder, with no prompt and nothing on screen (the download bubble lives
-//! in the toolbar Kurogane's windows do not have), whichever page asked. By
-//! default Kurogane asks the user instead with the system's Save As dialog.
-//! Nothing reaches the disk unless the user picked the place. The
+//! Chromium would save every download from any page silently into the
+//! user's Downloads folder. It would show no prompt and nothing on screen
+//! (the download bubble lives in the toolbar Kurogane's windows do not have).
+//! By default Kurogane asks the user instead with the system's Save As
+//! dialog. Nothing reaches the disk unless the user picked the place. The
 //! application's [`App::on_download`](crate::App::on_download) hook can
-//! choose the place itself, or refuse.
+//! choose the place itself or refuse.
 //!
 //! Chromium's own download UI is kept out of the way. Its prompt for a
 //! page's further downloads is granted (`grants_prompt`) because each of
@@ -28,7 +28,7 @@ use crate::acl::Origin;
 use crate::browser_registry::BrowserId;
 use crate::runtime::AppHandle;
 
-/// A download about to start, passed to
+/// Download about to start for
 /// [`App::on_download`](crate::App::on_download).
 #[derive(Debug, Clone)]
 pub struct DownloadRequest {
@@ -56,54 +56,54 @@ impl DownloadRequest {
         }
     }
 
-    /// The URL the file comes from.
+    /// URL the file comes from.
     pub fn url(&self) -> &str {
         &self.url
     }
 
-    /// The origin of the page the download comes from. That is the document
-    /// the window shows, which a frame inside it counts as.
+    /// Origin of the page the download comes from. That is the document the
+    /// window shows; a frame inside it counts as that document.
     pub fn origin(&self) -> &Origin {
         &self.origin
     }
 
-    /// The file name the server or the page suggests, a name only, without
-    /// a directory. Chromium has already made it safe for the platform.
+    /// File name the server or the page suggests (a name only without a
+    /// directory). Chromium has already made it safe for the platform.
     pub fn suggested_name(&self) -> &str {
         &self.suggested_name
     }
 
-    /// The file's MIME type, empty when it is unknown.
+    /// File's MIME type; empty when it is unknown.
     pub fn mime_type(&self) -> &str {
         &self.mime_type
     }
 
-    /// The browser the download comes from.
+    /// Browser the download comes from.
     pub fn browser(&self) -> Option<BrowserId> {
         self.browser
     }
 }
 
-/// The answer of [`App::on_download`](crate::App::on_download).
+/// Answer of [`App::on_download`](crate::App::on_download).
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 #[non_exhaustive]
 pub enum DownloadDecision {
-    /// Kurogane's policy, which is [`Prompt`](Self::Prompt).
+    /// Kurogane's policy. It is [`Prompt`](Self::Prompt).
     #[default]
     Default,
 
-    /// Asks the user with the system's Save As dialog, the suggested name
-    /// filled in; cancelling it saves nothing. A window shows one dialog at
+    /// The system's Save As dialog asks the user with the suggested name
+    /// filled in; canceling it saves nothing. A window shows one dialog at
     /// a time. A download may wait for the one before it.
     Prompt,
 
-    /// Saves the file at this absolute path, which names the file itself,
-    /// without asking, replacing a file already there. The folder is
-    /// created when missing. A place whose folder cannot be made saves
+    /// The file is saved at this absolute path without asking. The path
+    /// names the file itself. A file already there is replaced. The folder
+    /// is created when missing. A place whose folder cannot be made saves
     /// nothing and neither does a relative path.
     SaveTo(PathBuf),
 
-    /// Saves nothing.
+    /// Nothing is saved.
     Deny,
 }
 
@@ -115,9 +115,10 @@ pub(crate) enum Answer {
     Refuse,
 }
 
-/// Asks the application's hook, if `ask` (not for Chromium's own browsers,
-/// DevTools' included), then applies its answer. Runs on CEF's UI thread
-/// with no lock held. A hook that panics refuses the download.
+/// Returns what Kurogane does with `request`. The application's hook is
+/// asked when `ask` holds (never for Chromium's own browsers including
+/// DevTools). Runs on CEF's UI thread with no lock held. A hook that panics
+/// refuses the download.
 pub(crate) fn decide(app: &AppHandle, request: &DownloadRequest, ask: bool) -> Answer {
     let hooks = app.hooks();
     let hook = hooks
@@ -166,15 +167,15 @@ fn make_room(path: &Path) -> std::io::Result<()> {
     }
 }
 
-/// A download waiting to ask the user where to save it, with what continues
-/// it and the file name to suggest.
+/// Download waiting to ask the user where to save it. It holds what
+/// continues it and the file name to suggest.
 pub(crate) struct SavePrompt {
     pub proceed: BeforeDownloadCallback,
     pub name: String,
 }
 
 /// One browser's downloads that Kurogane holds until CEF reports them
-/// cancelled (only an update of a download can cancel it). They are those
+/// canceled (only an update of a download can cancel it). They are those
 /// asking the user where to save them (one Save As dialog at a time) and
 /// those refused.
 ///
@@ -187,16 +188,16 @@ pub(crate) struct SavePrompt {
 /// navigated away and CEF then crashes. A dialog still belongs to the
 /// document it opened over. Chromium drops its answer once that document is
 /// replaced and the user is then asked again. `P` is what a waiting download
-/// needs to ask, `K` what cancels a download.
+/// needs to ask; `K` is what cancels a download.
 pub(crate) struct Downloads<P, K> {
-    /// The download whose dialog is open
+    /// Download whose dialog is open.
     open: Option<u32>,
-    /// The downloads waiting to ask, in order
+    /// Downloads waiting to ask in order.
     waiting: VecDeque<(u32, P)>,
-    /// What cancels each download that asks or waits, from its latest
-    /// update
+    /// What cancels each download that asks or waits as its latest update
+    /// gave it.
     cancels: Vec<(u32, K)>,
-    /// Downloads to cancel at their next update
+    /// Downloads to cancel at their next update.
     refused: Vec<u32>,
 }
 
@@ -238,9 +239,9 @@ impl<P, K> Downloads<P, K> {
         }
     }
 
-    /// Records an update of download `id`, which `cancel` cancels. Returns
-    /// `cancel` when the download was refused, to cancel it now. Otherwise
-    /// keeps `cancel` while the download asks or waits. A download that
+    /// Records an update of download `id`; `cancel` cancels it. Returns
+    /// `cancel` when the download was refused so the caller cancels it now.
+    /// Otherwise keeps `cancel` while the download asks or waits. A download that
     /// `ended` is forgotten and a waiting one leaves the queue; an open one
     /// keeps its dialog until that is answered.
     pub(crate) fn update(&mut self, id: u32, cancel: Option<K>, ended: bool) -> Option<K> {
@@ -261,10 +262,10 @@ impl<P, K> Downloads<P, K> {
         None
     }
 
-    /// Records the answer to download `id`'s dialog, `saved` when it gave a
-    /// place. Returns what cancels the download now when the user dismissed
-    /// it and the next waiting download, whose dialog may show now. A
-    /// dismissed download nothing can cancel yet is refused for its next
+    /// Records the answer to download `id`'s dialog. `saved` holds when it
+    /// gave a place. Returns what cancels the download now when the user
+    /// dismissed it and the next waiting download (its dialog may show now).
+    /// A dismissed download nothing can cancel yet is refused for its next
     /// update.
     pub(crate) fn answered(&mut self, id: u32, saved: bool) -> (Option<K>, Option<(u32, P)>) {
         let cancel = self
@@ -286,7 +287,7 @@ impl<P, K> Downloads<P, K> {
     }
 }
 /// Chromium's permission to download several files from one page without a
-/// click for each, which it asks the user for in a prompt of its own.
+/// click for each. Chromium asks the user for it in a prompt of its own.
 const MULTIPLE_DOWNLOADS: u32 =
     tanso::sys::cef_permission_request_types_t::CEF_PERMISSION_TYPE_MULTIPLE_DOWNLOADS as u32;
 
@@ -342,24 +343,24 @@ mod tests {
         assert_eq!(held.ask(1, "first"), Some("first"));
         assert_eq!(held.ask(2, "second"), None);
         assert_eq!(held.ask(3, "third"), None);
-        // What cancels a download is kept while it asks or waits, never
+        // What cancels a download is kept while it asks or waits and never
         // for one that does not
         assert_eq!(held.update(1, Some("cancel 1"), false), None);
         assert_eq!(held.update(3, Some("cancel 3, older"), false), None);
         assert_eq!(held.update(3, Some("cancel 3"), false), None);
         assert_eq!(held.update(7, Some("cancel 7"), false), None);
-        // The second ends while it waits: it never asks
+        // The second ends while it waits and never asks
         assert_eq!(held.update(2, Some("cancel 2"), true), None);
-        // The first is dismissed: cancelled now, and the third asks
+        // The first is dismissed and canceled now; the third asks
         assert_eq!(
             held.answered(1, false),
             (Some("cancel 1"), Some((3, "third")))
         );
-        // The third is saved: nothing to cancel, nothing waits
+        // The third is saved; nothing is left to cancel and nothing waits
         assert_eq!(held.answered(3, true), (None, None));
         assert_eq!(held.answered(7, true), (None, None));
-        // Nothing open: the next asks at once; dismissed before any update,
-        // it is refused and its next update cancels it
+        // With nothing open the next asks at once. One dismissed before any
+        // update is refused; its next update cancels it
         assert_eq!(held.ask(4, "fourth"), Some("fourth"));
         assert_eq!(held.answered(4, false), (None, None));
         assert_eq!(held.update(4, Some("cancel 4"), false), Some("cancel 4"));
@@ -373,7 +374,7 @@ mod tests {
         held.refuse(5);
         assert_eq!(held.update(5, None, false), None);
         assert_eq!(held.update(5, Some("cancel 5"), false), Some("cancel 5"));
-        // Cancelled: forgotten
+        // A canceled download is forgotten
         assert_eq!(held.update(5, None, true), None);
         assert_eq!(held.update(5, Some("cancel 5"), false), None);
     }
@@ -383,8 +384,8 @@ mod tests {
         let place = base.join("new").join("deeper").join("report.csv");
         assert!(make_room(&place).is_ok());
         assert!(base.join("new").join("deeper").is_dir());
-        // A file where the folder would be: CEF would fall back to the
-        // temporary folder, Kurogane refuses
+        // A file sits where the folder would be. CEF would fall back to the
+        // temporary folder; Kurogane refuses
         let blocker = base.join("blocker");
         std::fs::write(&blocker, b"").unwrap();
         assert!(make_room(&blocker.join("report.csv")).is_err());

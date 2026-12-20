@@ -56,7 +56,7 @@ impl Installed {
     }
 }
 
-/// Finds the installer-managed installation for `exe`.
+/// Returns the installer-managed installation of `exe`.
 pub(crate) fn find(exe: &Path) -> Result<Option<Installed>> {
     find_in(&homes(exe), exe)
 }

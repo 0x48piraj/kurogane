@@ -1,15 +1,13 @@
 //! Capability-controlled filesystem workspace.
 //!
-//! One origin is granted six capabilities over one directory i.e. browse the tree,
-//! read/write files, create folders, rename, delete goes through `window.kurogane.fs`;
-//! the grant is the authorization boundary.
+//! One origin holds six capabilities over one directory through
+//! `window.kurogane.fs` (browse the tree, read and write files, create folders,
+//! rename and remove). The grant is the authorization boundary.
 //!
-//! Workspace under `std::env::temp_dir()/kurogane-workspace`.
+//! The workspace lives under `std::env::temp_dir()/kurogane-workspace`.
 //!
 //! Try editing a file, restarting the app, opening the workspace in the system
-//! file manager and probing the denied `vault/` subtree.
-//! Try editing a file, restarting the app, opening the workspace in the system
-//! file manager, probing the denied `vault/` subtree, or removing `RENAME` from
+//! file manager, probing the denied `vault/` subtree or removing `RENAME` from
 //! `access` to see the corresponding operation start failing.
 
 use std::error::Error;
@@ -59,7 +57,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     builder.grant(Origin::parse(ORIGIN)?, scope, access);
 
     // Deliberate host action
-    // Reveal the granted root, never a page-supplied path
+    // Reveal the granted root and never a page-supplied path
     let reveal_root = root.clone();
     App::new(&dist)
         .filesystem(builder)
@@ -157,12 +155,14 @@ fn keep(path: PathBuf, body: &str) -> io::Result<()> {
     std::fs::write(path, body)
 }
 
-/// The policy panel needs three host-side facts that `fs.*` never exposes
-/// (the granted root, the denied subtree and this origin's capabilities).
+/// Returns the script that hands the policy panel three host-side facts
+/// `fs.*` never exposes (the granted root, the denied subtree and this
+/// origin's capabilities).
+///
 /// The page cannot query its own authority; it either holds a capability or
 /// it does not. The denied subtree is likewise undiscoverable; `readDir`
 /// omits it. These values reach the UI on purpose for transparency in the
-/// demo, not as part of the filesystem API.
+/// demo. They are not part of the filesystem API.
 ///
 /// The panel reflects the capabilities held by the origin's [`FsAccess`] grant.
 fn grant_js(root: &Path, access: FsAccess) -> String {

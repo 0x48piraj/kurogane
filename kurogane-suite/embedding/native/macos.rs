@@ -1,4 +1,4 @@
-//! AppKit host, an `NSWindow` and a loop over the application's events.
+//! AppKit host with an `NSWindow` and a loop over the application's events.
 //!
 //! The loop takes each event with `nextEventMatchingMask:untilDate:` and sends
 //! it on. The scheduler posts an application-defined event from any thread to
@@ -6,8 +6,8 @@
 //!
 //! AppKit runs a loop of its own while the user resizes the window or tracks a
 //! menu. The host's loop waits until it ends. A timer in the run loop's common
-//! modes, armed for the next deadline after each pump, pumps Chromium inside
-//! it, as cefclient does.
+//! modes pumps Chromium inside it as cefclient does. The timer is armed for the
+//! next deadline after each pump.
 //!
 //! The window's delegate turns a close into a close of the browser first.
 //! Chromium's view stretches with the window's content view by itself.
@@ -59,7 +59,7 @@ impl HostDelegate {
     }
 }
 
-/// What the loop and the pump timer share on the main thread.
+/// State the loop and the pump timer share on the main thread.
 struct Host {
     runtime: AppInstance,
     schedule: PumpSchedule,
@@ -68,7 +68,7 @@ struct Host {
 }
 
 thread_local! {
-    /// The host once the loop runs.
+    /// Host once the loop runs.
     static HOST: OnceCell<Host> = const { OnceCell::new() };
 }
 
@@ -82,22 +82,22 @@ fn with_host(f: impl FnOnce(&Host)) {
 }
 
 impl Host {
-    /// Runs the loop until the browser has closed, then closes the window and
-    /// shuts Kurogane down.
+    /// Runs the loop until the browser has closed and only then closes the
+    /// window and shuts Kurogane down.
     fn run(&self, app: &NSApplication, window: &NSWindow) {
         while !self.runtime.should_shutdown() {
             dispatch_events(app, self.schedule.wait());
             self.pump_if_due();
         }
 
-        // The browser is gone, whatever closed it; the window goes first
+        // The browser is gone whatever closed it; the window goes first
         self.timer.disarm();
         window.setDelegate(None);
         window.close();
         self.runtime.shutdown();
     }
 
-    /// Pumps Chromium once a pump is due, then arms the timer for the next
+    /// Pumps Chromium once a pump is due and arms the timer for the next
     /// deadline.
     fn pump_if_due(&self) {
         self.timer.pump_if_due(&self.schedule, &self.runtime);
@@ -110,7 +110,7 @@ struct Parent(NonNull<c_void>);
 impl HasWindowHandle for Parent {
     fn window_handle(&self) -> Result<WindowHandle<'_>, HandleError> {
         let raw = RawWindowHandle::AppKit(AppKitWindowHandle::new(self.0));
-        // SAFETY: the view lives until the loop ends, after its browser has
+        // SAFETY: the view lives until the loop ends after its browser has
         // closed
         Ok(unsafe { WindowHandle::borrow_raw(raw) })
     }
@@ -144,7 +144,7 @@ pub fn run() {
     HOST.with(|cell| cell.get_or_init(|| host).run(&app, &window));
 }
 
-/// Makes the host window, centered on its screen.
+/// Makes the host window centered on its screen.
 fn create_window(mtm: MainThreadMarker) -> Retained<NSWindow> {
     let content = NSRect::new(NSPoint::new(200.0, 200.0), NSSize::new(1000.0, 700.0));
     let style = NSWindowStyleMask::Titled
@@ -168,11 +168,11 @@ fn create_window(mtm: MainThreadMarker) -> Retained<NSWindow> {
     window
 }
 
-/// Sends on each event that arrives within `wait`, then every event already
+/// Sends on each event that arrives within `wait` and then every event already
 /// queued.
 fn dispatch_events(app: &NSApplication, wait: Duration) {
     autoreleasepool(|_| {
-        // SAFETY: a constant Foundation exports, read on the main thread
+        // SAFETY: Foundation exports the constant; it is read on the main thread
         let mode = unsafe { NSDefaultRunLoopMode };
         let until = NSDate::dateWithTimeIntervalSinceNow(wait.as_secs_f64());
         let mut event = app.nextEventMatchingMask_untilDate_inMode_dequeue(
@@ -195,8 +195,8 @@ fn dispatch_events(app: &NSApplication, wait: Duration) {
     });
 }
 
-/// Returns the view's bounds in points, the units a child browser is placed
-/// in on macOS.
+/// Returns the view's bounds in points (the units a child browser is placed
+/// in on macOS).
 fn bounds_of(view: &NSView) -> BrowserBounds {
     let size = view.frame().size;
     // Whole points; a view's size fits an i32
@@ -207,7 +207,7 @@ fn bounds_of(view: &NSView) -> BrowserBounds {
 fn wake() {
     autoreleasepool(|_| {
         // SAFETY: the application exists once Kurogane has started; AppKit
-        // allows creating an event and postEvent:atStart: on any thread
+        // allows creating an event and `postEvent:atStart:` on any thread
         unsafe {
             let app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
             let event: *mut AnyObject = msg_send![

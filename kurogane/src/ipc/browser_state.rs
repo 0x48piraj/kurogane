@@ -13,13 +13,13 @@ use crate::acl::Origin;
 use crate::ipc::document::Document;
 use crate::ipc::envelope::FLAG_OPAQUE_CONTEXT;
 
-/// Classifies an [`IpcError`] by the numeric code exposed to the renderer.
+/// Class of an [`IpcError`] by the numeric code exposed to the renderer.
 /// Runtime errors use the fixed codes `0` through `-9`; applications may use
 /// positive codes through [`ErrorCode::App`].
 #[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum ErrorCode {
-    /// A handler reported a failure (`0`, the default).
+    /// A handler reported a failure (`0`). This is the default.
     Handler,
     /// The handler panicked (`-1`).
     Panic,
@@ -31,7 +31,7 @@ pub enum ErrorCode {
     Acl,
     /// No capability grant of the origin covers the operation (`-5`).
     Capability,
-    /// The path is outside the granted roots, denied, or a link (`-6`).
+    /// The path is outside the granted roots, denied or a link (`-6`).
     PathDenied,
     /// The path is malformed (`-7`).
     PathInvalid,
@@ -40,12 +40,12 @@ pub enum ErrorCode {
     /// The page left with the request open and came back from the
     /// back-forward cache (`-9`).
     Left,
-    /// An application-defined code, sent as is.
+    /// Application-defined code sent as is.
     App(NonZeroU16),
 }
 
 impl ErrorCode {
-    /// The numeric code the renderer receives.
+    /// Returns the code as the number the renderer receives.
     pub fn wire(self) -> i32 {
         match self {
             ErrorCode::Handler => 0,
@@ -63,9 +63,10 @@ impl ErrorCode {
     }
 }
 
-/// A structured error with a numeric [`ErrorCode`] and human-readable message.
+/// Why an IPC call fails (a numeric [`ErrorCode`] and a human-readable
+/// message).
 ///
-/// Displays as `"{code}: {message}"`, the format the renderer parses into an
+/// Displays as `"{code}: {message}"`. The renderer parses that format into an
 /// `Error` with a numeric `.code`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct IpcError {
@@ -132,7 +133,7 @@ impl FrameId {
         Self(Arc::from(id))
     }
 
-    /// Returns the identifier of a CEF frame.
+    /// Returns the identifier of CEF frame `frame`.
     pub fn of(frame: &Frame) -> Self {
         let id: CefStringUtf16 = (&frame.identifier()).into();
         Self(shared(id.as_slice().unwrap_or_default()))
@@ -151,7 +152,7 @@ fn shared(units: &[u16]) -> Arc<str> {
         };
         len += c.encode_utf8(slot).len();
     }
-    // Whole characters, each encoded above
+    // Whole characters each encoded above
     Arc::from(std::str::from_utf8(&utf8[..len]).unwrap_or_default())
 }
 
@@ -168,7 +169,7 @@ pub struct IpcContext {
 }
 
 impl IpcContext {
-    /// A message of `document` carrying envelope `flags`.
+    /// Context of a message from `document` carrying envelope `flags`.
     pub(crate) fn new(document: Arc<Document>, flags: u8) -> Self {
         Self {
             document,
@@ -177,7 +178,7 @@ impl IpcContext {
     }
 
     /// Returns the origin the message acts for. A message from an opaque
-    /// context acts for the opaque origin, never its document's.
+    /// context acts for the opaque origin and never its document's.
     pub fn origin(&self) -> &Origin {
         if self.opaque {
             &OPAQUE

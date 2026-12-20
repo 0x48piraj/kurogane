@@ -1,6 +1,6 @@
 //! Writes an offscreen browser's frames into its ring.
 //!
-//! A slot lags the page by a region, what changed since it was last written.
+//! A slot lags the page by a region (what changed since it was last written).
 //! A frame copies that region alone. A popup is kept in a layer and drawn over
 //! each frame of the view. An OS brings its private device through
 //! [`FrameDevice`]; everything here runs on CEF's UI thread.
@@ -10,6 +10,7 @@ use std::sync::{Arc, Once};
 
 use tracing::warn;
 
+use super::error::{GpuFramesError, GpuFramesErrorKind, chain};
 use super::{Claim, Ring, Shape, SlotId};
 use crate::offscreen::frame::{PixelFrame, PixelRect, SharedTextureFrame, TextureFormat};
 
@@ -23,27 +24,27 @@ fn shape_of(frame: &SharedTextureFrame<'_>) -> Shape {
 }
 
 /// One copy of a frame's work.
-pub(in crate::offscreen) enum Copy<'a, D: FrameDevice + ?Sized> {
-    /// The part `region` of a frame of CEF's into the same part of a slot.
+pub(in crate::offscreen) enum CopyStep<'a, D: FrameDevice + ?Sized> {
+    /// Part `region` of a frame of CEF's into the same part of a slot.
     Frame {
         from: &'a D::Texture,
         to: &'a D::Slot,
         region: PixelRect,
     },
-    /// The top-left `width` by `height` of a popup's frame into its layer.
+    /// Top-left `width` by `height` of a popup's frame into its layer.
     Layer {
         from: &'a D::Texture,
         to: &'a D::Texture,
         width: u32,
         height: u32,
     },
-    /// The top-left of a layer into the part `place` of a slot.
+    /// Top-left of a layer into the part `place` of a slot.
     Popup {
         from: &'a D::Texture,
         to: &'a D::Slot,
         place: PixelRect,
     },
-    /// The part `region` of what was staged into the same part of a slot.
+    /// Part `region` of what was staged into the same part of a slot.
     Staged {
         from: &'a D::Staging,
         to: &'a D::Slot,
@@ -55,9 +56,9 @@ pub(in crate::offscreen) enum Copy<'a, D: FrameDevice + ?Sized> {
 pub(in crate::offscreen) trait FrameDevice {
     /// What a host opens a slot by.
     type Native;
-    /// Slot, open on the device.
+    /// Slot open on the device.
     type Slot;
-    /// Texture of CEF's or a popup's layer, open on the device.
+    /// Texture of CEF's or a popup's layer open on the device.
     type Texture;
     /// What a browser keeps of CEF's textures between frames.
     type Kept: Default;
@@ -65,43 +66,43 @@ pub(in crate::offscreen) trait FrameDevice {
     type Staging;
 
     /// Makes a slot of `shape`.
-    fn make_slot(&self, shape: Shape) -> Result<(Self::Native, Self::Slot), String>;
+    fn make_slot(&self, shape: Shape) -> Result<(Self::Native, Self::Slot), GpuFramesError>;
 
     /// Makes a popup's layer of `shape`.
-    fn make_layer(&self, shape: Shape) -> Result<Self::Texture, String>;
+    fn make_layer(&self, shape: Shape) -> Result<Self::Texture, GpuFramesError>;
 
     /// Makes staging memory of `shape`.
-    fn make_staging(&self, shape: Shape) -> Result<Self::Staging, String>;
+    fn make_staging(&self, shape: Shape) -> Result<Self::Staging, GpuFramesError>;
 
     /// Writes the part `region` of `frame` to `staging`.
     fn stage(&self, staging: &mut Self::Staging, frame: &PixelFrame<'_>, region: PixelRect);
 
     /// Runs `copies` in order and waits for them. The frames they name go back
     /// to CEF when this returns. A lease may read a slot from then on.
-    fn run(&self, copies: &[Copy<'_, Self>]) -> Result<(), String>;
+    fn run(&self, copies: &[CopyStep<'_, Self>]) -> Result<(), GpuFramesError>;
 
     /// Returns whether the device is lost.
     fn is_lost(&self) -> bool;
 
-    /// Returns whether a frame of CEF's textures can be waited on here. Where it
-    /// cannot, a ring takes CEF's pixel frames.
+    /// Returns whether a frame of CEF's textures can be waited on here. A ring
+    /// takes CEF's pixel frames where it cannot.
     fn waits_on_textures(&self) -> bool {
         true
     }
 
     /// Returns a device in place of this lost one.
-    fn reopen(&self) -> Result<Rc<Self>, String>;
+    fn reopen(&self) -> Result<Rc<Self>, GpuFramesError>;
 }
 
 /// [`FrameDevice`] that opens CEF's textures.
 pub(in crate::offscreen) trait OpensFrames: FrameDevice {
-    /// Returns the texture of `frame`, of `shape`.
+    /// Returns the texture of `frame` in the shape `shape`.
     fn open(
         &self,
         kept: &mut Self::Kept,
         frame: &SharedTextureFrame<'_>,
         shape: Shape,
-    ) -> Result<Self::Texture, String>;
+    ) -> Result<Self::Texture, GpuFramesError>;
 }
 
 /// Returns the smallest rectangle holding `a` and `b`.
@@ -123,7 +124,8 @@ fn join(a: PixelRect, b: PixelRect) -> PixelRect {
     }
 }
 
-/// Returns the part of `rect` inside a frame of `shape`, empty when none is.
+/// Returns the part of `rect` inside a frame of `shape` or an empty one when
+/// none is.
 fn clip(rect: PixelRect, shape: Shape) -> PixelRect {
     let x = rect.x.min(shape.width);
     let y = rect.y.min(shape.height);
@@ -150,30 +152,57 @@ fn is_empty(rect: PixelRect) -> bool {
     rect.width == 0 || rect.height == 0
 }
 
-/// Slot open on the device, with the region it lags the page by.
+/// Returns whether `rect` lies inside a frame of `shape`.
+fn inside(rect: PixelRect, shape: Shape) -> bool {
+    rect.x
+        .checked_add(rect.width)
+        .is_some_and(|right| right <= shape.width)
+        && rect
+            .y
+            .checked_add(rect.height)
+            .is_some_and(|bottom| bottom <= shape.height)
+}
+
+/// Panics unless `region` of `frame` lies inside staging memory of `shape`
+/// made for frames of that size. Each OS's staging write relies on that.
+#[track_caller]
+pub(super) fn assert_staged(shape: Shape, frame: &PixelFrame<'_>, region: PixelRect) {
+    assert!(
+        frame.width() == shape.width && frame.height() == shape.height && inside(region, shape),
+        "a region {region:?} of a {}x{} frame reaches past staging of {}x{}",
+        frame.width(),
+        frame.height(),
+        shape.width,
+        shape.height
+    );
+}
+
+/// Slot open on the device with the region it lags the page by.
 struct Open<D: FrameDevice> {
     id: SlotId,
     slot: D::Slot,
+    shape: Shape,
+    /// Region the slot lags the page by (never past the slot).
     behind: PixelRect,
 }
 
-/// A frame of the view as CEF describes it.
+/// Frame of the view as CEF describes it.
 #[derive(Clone, Copy, Debug)]
 pub(in crate::offscreen) struct Incoming {
     pub(in crate::offscreen) shape: Shape,
-    /// What changed since the frame of the previous capture
+    /// What changed since the frame of the previous capture.
     pub(in crate::offscreen) damage: PixelRect,
-    /// Capture number; one past the last means nothing went missing between
+    /// Capture number; one past the last means nothing went missing between.
     pub(in crate::offscreen) counter: Option<u64>,
-    /// Part of the frame that holds the page
+    /// Part of the frame that holds the page.
     pub(in crate::offscreen) valid: PixelRect,
 }
 
 /// Popup's layer over the view.
-struct Layer<D: FrameDevice> {
+struct PopupLayer<D: FrameDevice> {
     texture: D::Texture,
     shape: Shape,
-    /// CEF's textures of the popup
+    /// CEF's textures of the popup.
     kept: D::Kept,
 }
 
@@ -191,14 +220,12 @@ pub(in crate::offscreen) struct Writer<D: FrameDevice> {
     kept: D::Kept,
     shape: Option<Shape>,
     counter: Option<u64>,
-    layer: Option<Layer<D>>,
-    /// Popup's place while it shows
+    layer: Option<PopupLayer<D>>,
+    /// Popup's place while it shows.
     place: Option<PixelRect>,
     staged: Option<Staged<D>>,
-    /// Failure of a software frame, whose callback returns nothing
-    failure: Option<String>,
-    /// A frame was lost that the page may never repeat
-    wants_view: bool,
+    /// Whether frames went with a lost device that the page may never repeat.
+    lost_frames: bool,
 }
 
 impl<D: FrameDevice> Writer<D> {
@@ -214,41 +241,53 @@ impl<D: FrameDevice> Writer<D> {
             layer: None,
             place: None,
             staged: None,
-            failure: None,
-            wants_view: false,
+            lost_frames: false,
         }
     }
 
-    /// Returns whether the ring takes CEF's textures, else its pixel frames.
+    /// Returns whether the ring takes CEF's textures rather than its pixel
+    /// frames.
     pub(in crate::offscreen) fn takes_textures(&self) -> bool {
         self.device.waits_on_textures()
     }
 
-    /// Answers `problem` with a new device when this one is lost, which leaves
-    /// the ring without slots. Hands `problem` back otherwise.
-    fn recover(&mut self, problem: String) -> Result<(), String> {
-        if !self.device.is_lost() {
+    /// Answers `problem` with a new device when this one is lost. A new device
+    /// leaves the ring without slots. Hands `problem` back otherwise.
+    fn recover(&mut self, problem: GpuFramesError) -> Result<(), GpuFramesError> {
+        // A backend may report the loss from an allocation or import before
+        // its device query has noticed it; reopen in either case.
+        if !self.device.is_lost() && problem.kind() != GpuFramesErrorKind::DeviceLost {
             return Err(problem);
         }
-        warn!("an offscreen browser's private device was lost: {problem}");
-        self.device = self.device.reopen()?;
+        warn!(
+            "an offscreen browser's private device was lost: {}",
+            chain(&problem)
+        );
+        self.device = self.device.reopen().map_err(|reopened| {
+            GpuFramesError::new(
+                GpuFramesErrorKind::DeviceLost,
+                "the private device was lost and opened no more",
+            )
+            .caused_by(reopened)
+        })?;
         self.ring.retire_slots();
         self.slots.clear();
         self.kept = D::Kept::default();
         self.counter = None;
         self.layer = None;
         self.staged = None;
-        self.wants_view = true;
+        self.lost_frames = true;
         Ok(())
     }
 
-    /// Takes whether the ring needs a frame of the view it has no other way to
-    /// get.
-    pub(in crate::offscreen) fn take_wants_view(&mut self) -> bool {
-        std::mem::take(&mut self.wants_view)
+    /// Takes whether frames of the view and its popup went with a lost device.
+    /// The ring has no other way to get them.
+    pub(in crate::offscreen) fn take_lost_frames(&mut self) -> bool {
+        std::mem::take(&mut self.lost_frames)
     }
 
-    /// Notes frames of `shape`, whose first drops what the old shape kept.
+    /// Notes frames of `shape`. The first of a new shape drops what the old
+    /// shape kept.
     fn reshape(&mut self, shape: Shape) {
         if self.shape != Some(shape) {
             self.shape = Some(shape);
@@ -260,15 +299,23 @@ impl<D: FrameDevice> Writer<D> {
     /// Notes that the page changed in `region`.
     fn fall_behind(&mut self, region: PixelRect) {
         for slot in &mut self.slots {
-            slot.behind = join(slot.behind, region);
+            // A popup or a frame of another size can reach past the slot
+            slot.behind = join(slot.behind, clip(region, slot.shape));
         }
     }
 
-    /// Returns the index of a slot for a frame of `shape`, None when leases
+    /// Returns the index of a slot for a frame of `shape` or `None` when leases
     /// hold them all.
-    fn claim(&mut self, shape: Shape) -> Result<Option<usize>, String> {
+    fn claim(&mut self, shape: Shape) -> Result<Option<usize>, GpuFramesError> {
         let id = match self.ring.claim(shape) {
-            Claim::Slot(id) => id,
+            Claim::Slot(id) => {
+                // Slots of an older shape leave the ring as their leases end
+                if self.slots.iter().any(|open| open.shape != shape) {
+                    let ring = &self.ring;
+                    self.slots.retain(|open| ring.holds(open.id));
+                }
+                id
+            }
             Claim::Make => {
                 let ring = &self.ring;
                 self.slots.retain(|open| ring.holds(open.id));
@@ -277,6 +324,7 @@ impl<D: FrameDevice> Writer<D> {
                 self.slots.push(Open {
                     id,
                     slot,
+                    shape,
                     behind: whole(shape),
                 });
                 return Ok(Some(self.slots.len() - 1));
@@ -293,7 +341,7 @@ impl<D: FrameDevice> Writer<D> {
             .iter()
             .position(|open| open.id == id)
             .map(Some)
-            .ok_or_else(|| "a slot of the ring is not open".to_owned())
+            .ok_or_else(|| GpuFramesError::failed("a slot of the ring is not open"))
     }
 
     /// Writes a frame of the view into a slot and publishes it. `open` gives its
@@ -301,8 +349,8 @@ impl<D: FrameDevice> Writer<D> {
     pub(in crate::offscreen) fn view(
         &mut self,
         incoming: Incoming,
-        open: impl FnOnce(&D, &mut D::Kept) -> Result<D::Texture, String>,
-    ) -> Result<(), String> {
+        open: impl FnOnce(&D, &mut D::Kept) -> Result<D::Texture, GpuFramesError>,
+    ) -> Result<(), GpuFramesError> {
         let Incoming {
             shape,
             damage,
@@ -332,7 +380,12 @@ impl<D: FrameDevice> Writer<D> {
         let id = open_slot.id;
         let mut copies = Vec::with_capacity(2);
         if !is_empty(open_slot.behind) {
-            copies.push(Copy::Frame {
+            assert!(
+                inside(open_slot.behind, shape),
+                "a slot lags by {:?} past its {shape:?}",
+                open_slot.behind
+            );
+            copies.push(CopyStep::Frame {
                 from: &source,
                 to: &open_slot.slot,
                 region: open_slot.behind,
@@ -350,7 +403,7 @@ impl<D: FrameDevice> Writer<D> {
         let mut drawn = PixelRect::default();
         if let Some((place, from)) = over.filter(|(place, _)| !is_empty(*place)) {
             drawn = place;
-            copies.push(Copy::Popup {
+            copies.push(CopyStep::Popup {
                 from,
                 to: &open_slot.slot,
                 place,
@@ -374,10 +427,20 @@ impl<D: FrameDevice> Writer<D> {
     pub(in crate::offscreen) fn popup(
         &mut self,
         shape: Shape,
-        open: impl FnOnce(&D, &mut D::Kept) -> Result<D::Texture, String>,
-    ) -> Result<(), String> {
+        open: impl FnOnce(&D, &mut D::Kept) -> Result<D::Texture, GpuFramesError>,
+    ) -> Result<(), GpuFramesError> {
+        let kept = self.keep_popup(shape, open);
+        kept.or_else(|problem| self.recover(problem))
+    }
+
+    /// Copies a frame of the popup into its layer of `shape`.
+    fn keep_popup(
+        &mut self,
+        shape: Shape,
+        open: impl FnOnce(&D, &mut D::Kept) -> Result<D::Texture, GpuFramesError>,
+    ) -> Result<(), GpuFramesError> {
         if self.layer.as_ref().is_none_or(|layer| layer.shape != shape) {
-            self.layer = Some(Layer {
+            self.layer = Some(PopupLayer {
                 texture: self.device.make_layer(shape)?,
                 shape,
                 kept: D::Kept::default(),
@@ -387,7 +450,7 @@ impl<D: FrameDevice> Writer<D> {
             return Ok(());
         };
         let source = open(&self.device, &mut layer.kept)?;
-        self.device.run(&[Copy::Layer {
+        self.device.run(&[CopyStep::Layer {
             from: &source,
             to: &layer.texture,
             width: shape.width,
@@ -395,8 +458,8 @@ impl<D: FrameDevice> Writer<D> {
         }])
     }
 
-    /// Places the popup at `place`, None for no popup. Returns whether slots
-    /// hold something a fresh frame of the view must replace.
+    /// Places the popup at `place` or removes it for `None`. Returns whether
+    /// slots hold something a fresh frame of the view must replace.
     pub(in crate::offscreen) fn place_popup(&mut self, place: Option<PixelRect>) -> bool {
         let old = std::mem::replace(&mut self.place, place);
         if place.is_none() {
@@ -411,20 +474,17 @@ impl<D: FrameDevice> Writer<D> {
         true
     }
 
-    /// Writes a frame of pixels into a slot and publishes it, for Chromium
-    /// compositing in software.
-    pub(in crate::offscreen) fn pixels(&mut self, frame: &PixelFrame<'_>) {
-        if let Err(problem) = self.upload(frame) {
-            self.failure = Some(problem);
-        }
+    /// Writes a frame of pixels into a slot and publishes it for Chromium
+    /// compositing in software. A failure is the ring's end.
+    pub(in crate::offscreen) fn pixels(
+        &mut self,
+        frame: &PixelFrame<'_>,
+    ) -> Result<(), GpuFramesError> {
+        let uploaded = self.upload(frame);
+        uploaded.or_else(|problem| self.recover(problem))
     }
 
-    /// Takes the failure of a software frame, the ring's end.
-    pub(in crate::offscreen) fn take_failure(&mut self) -> Option<String> {
-        self.failure.take()
-    }
-
-    fn upload(&mut self, frame: &PixelFrame<'_>) -> Result<(), String> {
+    fn upload(&mut self, frame: &PixelFrame<'_>) -> Result<(), GpuFramesError> {
         let shape = Shape {
             width: frame.width(),
             height: frame.height(),
@@ -459,7 +519,7 @@ impl<D: FrameDevice> Writer<D> {
         let id = open_slot.id;
         self.device.stage(&mut staged.staging, frame, region);
         if !is_empty(region) {
-            let copied = self.device.run(&[Copy::Staged {
+            let copied = self.device.run(&[CopyStep::Staged {
                 from: &staged.staging,
                 to: &open_slot.slot,
                 region,
@@ -476,12 +536,12 @@ impl<D: FrameDevice> Writer<D> {
 }
 
 impl<D: OpensFrames> Writer<D> {
-    /// Writes a frame of the view in CEF's texture, changed in `damage`.
+    /// Writes a frame of the view in CEF's texture changed in `damage`.
     pub(in crate::offscreen) fn view_frame(
         &mut self,
         frame: &SharedTextureFrame<'_>,
         damage: PixelRect,
-    ) -> Result<(), String> {
+    ) -> Result<(), GpuFramesError> {
         let shape = shape_of(frame);
         let incoming = Incoming {
             shape,
@@ -496,7 +556,7 @@ impl<D: OpensFrames> Writer<D> {
     pub(in crate::offscreen) fn popup_frame(
         &mut self,
         frame: &SharedTextureFrame<'_>,
-    ) -> Result<(), String> {
+    ) -> Result<(), GpuFramesError> {
         let shape = shape_of(frame);
         self.popup(shape, |device, kept| device.open(kept, frame, shape))
     }
@@ -527,7 +587,7 @@ mod tests {
         format: TextureFormat::Bgra8,
     };
 
-    /// Pixels by place, a texture of the fake device.
+    /// Pixels by place as a texture of the fake device.
     #[derive(Clone, Debug, PartialEq)]
     struct Image {
         width: u32,
@@ -552,6 +612,25 @@ mod tests {
             self.pixels[(y * self.width + x) as usize] = value;
         }
 
+        fn shape(&self) -> Shape {
+            Shape {
+                width: self.width,
+                height: self.height,
+                format: TextureFormat::Bgra8,
+            }
+        }
+
+        /// Returns whether `rect` lies inside the image.
+        fn holds(&self, rect: PixelRect) -> bool {
+            rect.x
+                .checked_add(rect.width)
+                .is_some_and(|right| right <= self.width)
+                && rect
+                    .y
+                    .checked_add(rect.height)
+                    .is_some_and(|bottom| bottom <= self.height)
+        }
+
         fn fill(&mut self, rect: PixelRect, value: u32) {
             for y in rect.y..rect.y + rect.height {
                 for x in rect.x..rect.x + rect.width {
@@ -563,7 +642,7 @@ mod tests {
 
     type Shared = Arc<Mutex<Image>>;
 
-    /// Device that copies between images in memory, counting what it copies.
+    /// Device that copies between images in memory and counts what it copies.
     #[derive(Default)]
     struct Fake {
         copied: RefCell<u64>,
@@ -578,21 +657,22 @@ mod tests {
         type Kept = ();
         type Staging = Image;
 
-        fn make_slot(&self, shape: Shape) -> Result<(Shared, Shared), String> {
+        fn make_slot(&self, shape: Shape) -> Result<(Shared, Shared), GpuFramesError> {
             // Fresh memory holds nothing of the page
             let image = Arc::new(Mutex::new(Image::new(shape, 0xdead)));
             Ok((Arc::clone(&image), image))
         }
 
-        fn make_layer(&self, shape: Shape) -> Result<Shared, String> {
+        fn make_layer(&self, shape: Shape) -> Result<Shared, GpuFramesError> {
             Ok(Arc::new(Mutex::new(Image::new(shape, 0xdead))))
         }
 
-        fn make_staging(&self, shape: Shape) -> Result<Image, String> {
+        fn make_staging(&self, shape: Shape) -> Result<Image, GpuFramesError> {
             Ok(Image::new(shape, 0xdead))
         }
 
         fn stage(&self, staging: &mut Image, frame: &PixelFrame<'_>, region: PixelRect) {
+            assert_staged(staging.shape(), frame, region);
             for y in region.y..region.y + region.height {
                 for x in region.x..region.x + region.width {
                     let at = (y * frame.width() + x) as usize * 4;
@@ -602,15 +682,19 @@ mod tests {
             }
         }
 
-        fn run(&self, copies: &[Copy<'_, Self>]) -> Result<(), String> {
+        fn run(&self, copies: &[CopyStep<'_, Self>]) -> Result<(), GpuFramesError> {
             if *self.fail.borrow() {
-                return Err("lost".to_owned());
+                return Err(GpuFramesError::failed("lost"));
             }
             for copy in copies {
                 match copy {
-                    Copy::Frame { from, to, region } => {
+                    CopyStep::Frame { from, to, region } => {
                         let from = from.lock().expect("an image");
                         let mut to = to.lock().expect("an image");
+                        assert!(
+                            from.holds(*region) && to.holds(*region),
+                            "a copy of {region:?} reaches past its images"
+                        );
                         for y in region.y..region.y + region.height {
                             for x in region.x..region.x + region.width {
                                 to.put(x, y, from.at(x, y));
@@ -618,16 +702,21 @@ mod tests {
                         }
                         *self.copied.borrow_mut() += u64::from(region.width * region.height);
                     }
-                    Copy::Popup { from, to, place } => {
+                    CopyStep::Popup { from, to, place } => {
                         let from = from.lock().expect("an image");
                         let mut to = to.lock().expect("an image");
+                        let corner = rect(0, 0, place.width, place.height);
+                        assert!(
+                            from.holds(corner) && to.holds(*place),
+                            "a popup at {place:?} reaches past its images"
+                        );
                         for y in 0..place.height {
                             for x in 0..place.width {
                                 to.put(place.x + x, place.y + y, from.at(x, y));
                             }
                         }
                     }
-                    Copy::Layer {
+                    CopyStep::Layer {
                         from,
                         to,
                         width,
@@ -635,14 +724,23 @@ mod tests {
                     } => {
                         let from = from.lock().expect("an image");
                         let mut to = to.lock().expect("an image");
+                        let corner = rect(0, 0, *width, *height);
+                        assert!(
+                            from.holds(corner) && to.holds(corner),
+                            "a layer of {width}x{height} reaches past its images"
+                        );
                         for y in 0..*height {
                             for x in 0..*width {
                                 to.put(x, y, from.at(x, y));
                             }
                         }
                     }
-                    Copy::Staged { from, to, region } => {
+                    CopyStep::Staged { from, to, region } => {
                         let mut to = to.lock().expect("an image");
+                        assert!(
+                            from.holds(*region) && to.holds(*region),
+                            "a staged copy of {region:?} reaches past its images"
+                        );
                         for y in region.y..region.y + region.height {
                             for x in region.x..region.x + region.width {
                                 to.put(x, y, from.at(x, y));
@@ -658,12 +756,12 @@ mod tests {
             *self.lost.borrow()
         }
 
-        fn reopen(&self) -> Result<Rc<Self>, String> {
+        fn reopen(&self) -> Result<Rc<Self>, GpuFramesError> {
             Ok(Rc::new(Self::default()))
         }
     }
 
-    /// A page, the writer of its frames and what a host holds.
+    /// Page, the writer of its frames and what a host holds.
     struct Lab {
         page: Image,
         counter: u64,
@@ -686,15 +784,16 @@ mod tests {
             }
         }
 
-        /// Delivers the page as it stands, changed in `damage`.
+        /// Delivers the page as it stands with its change in `damage`.
         fn deliver(&mut self, damage: PixelRect) {
             self.counter += 1;
+            let shape = self.page.shape();
             let frame = Arc::new(Mutex::new(self.page.clone()));
             let incoming = Incoming {
-                shape: SHAPE,
+                shape,
                 damage,
                 counter: Some(self.counter),
-                valid: whole(SHAPE),
+                valid: whole(shape),
             };
             self.writer
                 .view(incoming, |_, ()| Ok(frame))
@@ -705,6 +804,12 @@ mod tests {
         fn paint(&mut self, rect: PixelRect, value: u32) {
             self.page.fill(rect, value);
             self.deliver(rect);
+        }
+
+        /// Gives the page `shape` filled with `value` and delivers it whole.
+        fn resize(&mut self, shape: Shape, value: u32) {
+            self.page = Image::new(shape, value);
+            self.deliver(whole(shape));
         }
 
         /// Returns what a lease of the newest frame reads.
@@ -733,7 +838,7 @@ mod tests {
     fn a_small_change_copies_a_small_region() {
         let mut lab = Lab::new();
         lab.paint(rect(0, 0, 32, 24), 2);
-        // Three slots come up to date, each lagging by a small change
+        // Three slots come up to date and each lags by a small change
         for value in 3..6 {
             lab.paint(rect(1, 1, 2, 2), value);
         }
@@ -789,6 +894,63 @@ mod tests {
     }
 
     #[test]
+    fn a_popup_closing_past_a_smaller_frame_stays_inside_its_slots() {
+        let mut lab = Lab::new();
+        lab.paint(whole(SHAPE), 2);
+        let popup = Shape {
+            width: 8,
+            height: 8,
+            format: TextureFormat::Bgra8,
+        };
+        let frame = Arc::new(Mutex::new(Image::new(popup, 7)));
+        lab.writer.place_popup(Some(rect(20, 14, 8, 8)));
+        lab.writer
+            .popup(popup, |_, ()| Ok(frame))
+            .expect("a kept popup");
+        lab.deliver(whole(SHAPE));
+
+        // The view shrinks past the popup's place before the popup closes
+        let smaller = Shape {
+            width: 16,
+            height: 12,
+            ..SHAPE
+        };
+        lab.resize(smaller, 3);
+        lab.deliver(whole(smaller));
+        lab.deliver(whole(smaller));
+        assert!(lab.writer.place_popup(None));
+        for value in 4..8 {
+            lab.paint(rect(0, 0, 1, 1), value);
+        }
+        assert_eq!(lab.leased(), Some(lab.page.clone()));
+    }
+
+    #[test]
+    fn a_slot_held_through_a_larger_size_stays_inside_itself() {
+        let mut lab = Lab::new();
+        lab.paint(whole(SHAPE), 2);
+        let held = lab.ring.take().expect("a frame");
+
+        let larger = Shape {
+            width: 48,
+            height: 36,
+            ..SHAPE
+        };
+        lab.resize(larger, 3);
+        lab.deliver(whole(larger));
+        lab.resize(SHAPE, 4);
+        lab.deliver(whole(SHAPE));
+        lab.deliver(whole(SHAPE));
+
+        // The held slot returns at its own size and comes back into use
+        lab.ring.give_back(held.id);
+        for value in 5..10 {
+            lab.paint(rect(0, 0, 1, 1), value);
+        }
+        assert_eq!(lab.leased(), Some(lab.page.clone()));
+    }
+
+    #[test]
     fn a_failed_copy_frees_its_slot_and_ends_the_frame() {
         let mut lab = Lab::new();
         lab.paint(rect(0, 0, 32, 24), 2);
@@ -812,7 +974,7 @@ mod tests {
         *lab.device.fail.borrow_mut() = true;
         *lab.device.lost.borrow_mut() = true;
         lab.paint(rect(1, 1, 2, 2), 3);
-        assert!(lab.writer.take_wants_view());
+        assert!(lab.writer.take_lost_frames());
         assert!(lab.ring.take().is_none());
 
         // The next frame fills a slot of a new name on the new device
@@ -825,6 +987,92 @@ mod tests {
         // A lease of the old device ends without troubling the ring
         lab.ring.give_back(held.id);
         assert!(!lab.ring.holds(held.id));
+    }
+
+    #[test]
+    fn a_device_lost_error_before_the_flag_reopens_the_device() {
+        let mut lab = Lab::new();
+        lab.paint(rect(0, 0, 32, 24), 2);
+        let incoming = Incoming {
+            shape: SHAPE,
+            damage: whole(SHAPE),
+            counter: Some(99),
+            valid: whole(SHAPE),
+        };
+        let lost = lab
+            .writer
+            .view(incoming, |_, ()| Err(GpuFramesError::device_lost("gone")));
+        assert!(lost.is_ok());
+        assert!(lab.writer.take_lost_frames());
+        lab.paint(rect(4, 4, 2, 2), 4);
+        assert_eq!(lab.leased(), Some(lab.page.clone()));
+    }
+
+    #[test]
+    fn a_slot_of_an_old_size_closes_once_its_lease_ends() {
+        let mut lab = Lab::new();
+        lab.paint(rect(0, 0, 32, 24), 2);
+        let held = lab.ring.take().expect("a frame");
+
+        // Three frames of the new size make its three slots
+        let larger = Shape {
+            width: 40,
+            height: 30,
+            ..SHAPE
+        };
+        lab.resize(larger, 3);
+        lab.deliver(whole(larger));
+        lab.deliver(whole(larger));
+        assert!(lab.writer.slots.iter().any(|open| open.id == held.id));
+
+        lab.ring.give_back(held.id);
+        lab.paint(rect(0, 0, 1, 1), 4);
+        assert!(lab.writer.slots.iter().all(|open| open.shape == larger));
+    }
+
+    #[test]
+    fn a_lost_device_seen_by_a_popup_frame_gives_way_to_a_new_one() {
+        let mut lab = Lab::new();
+        lab.paint(rect(0, 0, 32, 24), 2);
+        lab.writer.place_popup(Some(rect(4, 4, 8, 6)));
+
+        *lab.device.fail.borrow_mut() = true;
+        *lab.device.lost.borrow_mut() = true;
+        let popup = Shape {
+            width: 8,
+            height: 6,
+            ..SHAPE
+        };
+        let frame = Arc::new(Mutex::new(Image::new(popup, 7)));
+        assert!(lab.writer.popup(popup, |_, ()| Ok(frame)).is_ok());
+        assert!(lab.writer.take_lost_frames());
+
+        // The view's next frame fills a slot on the new device
+        lab.paint(rect(1, 1, 2, 2), 3);
+        assert_eq!(lab.leased(), Some(lab.page.clone()));
+    }
+
+    #[test]
+    fn a_lost_device_seen_by_a_software_frame_gives_way_to_a_new_one() {
+        let mut lab = Lab::new();
+        let bytes = vec![2_u8; (SHAPE.width * SHAPE.height * 4) as usize];
+        let damages = [whole(SHAPE)];
+        let frame = PixelFrame {
+            bytes: &bytes,
+            width: SHAPE.width,
+            height: SHAPE.height,
+            damage: &damages,
+        };
+
+        *lab.device.fail.borrow_mut() = true;
+        *lab.device.lost.borrow_mut() = true;
+        assert_eq!(lab.writer.pixels(&frame), Ok(()));
+        assert!(lab.writer.take_lost_frames());
+
+        // The next frame fills a slot on the new device
+        assert_eq!(lab.writer.pixels(&frame), Ok(()));
+        let taken = lab.ring.take().expect("a frame");
+        assert_eq!(taken.native.lock().expect("an image").at(5, 5), 0x0202_0202);
     }
 
     #[test]
@@ -846,13 +1094,12 @@ mod tests {
                 height: SHAPE.height,
                 damage: &damages,
             };
-            lab.writer.pixels(&frame);
+            assert_eq!(lab.writer.pixels(&frame), Ok(()));
         };
         send(&mut lab, whole(SHAPE), 2);
         send(&mut lab, rect(2, 2, 3, 3), 3);
         send(&mut lab, rect(8, 8, 3, 3), 4);
         send(&mut lab, rect(2, 8, 3, 3), 5);
-        assert_eq!(lab.writer.take_failure(), None);
         assert_eq!(lab.leased(), Some(lab.page.clone()));
     }
 
@@ -866,7 +1113,7 @@ mod tests {
             height: u32,
             value: u32,
         },
-        /// A capture that never arrived, its change lost with it
+        /// Capture that never arrived and took its change with it.
         Skip {
             x: u32,
             y: u32,
@@ -877,7 +1124,27 @@ mod tests {
         Lease,
         Hold,
         Release,
+        /// The page takes the size `SIZES[which]`.
+        Resize {
+            which: usize,
+            value: u32,
+        },
     }
+
+    /// Sizes a page takes. It starts at the first.
+    const SIZES: [Shape; 3] = [
+        SHAPE,
+        Shape {
+            width: 48,
+            height: 36,
+            ..SHAPE
+        },
+        Shape {
+            width: 16,
+            height: 12,
+            ..SHAPE
+        },
+    ];
 
     fn step() -> impl Strategy<Value = Step> {
         let area = (
@@ -897,12 +1164,14 @@ mod tests {
             2 => Just(Step::Lease),
             1 => Just(Step::Hold),
             1 => Just(Step::Release),
+            1 => (0..SIZES.len(), 2..1000_u32).prop_map(|(which, value)| Step::Resize { which, value }),
         ]
     }
 
     proptest! {
-        // Damage-only copies leave every published frame equal to the page,
-        // whatever a host holds and whichever captures go missing
+        // Damage-only copies leave every published frame equal to the page.
+        // That holds whatever a host holds, whichever captures go missing and
+        // whatever sizes the page takes
         #[test]
         fn a_leased_frame_is_always_the_page(steps in proptest::collection::vec(step(), 1..200)) {
             let mut lab = Lab::new();
@@ -912,12 +1181,22 @@ mod tests {
             for step in steps {
                 match step {
                     Step::Paint { x, y, width, height, value } => {
-                        lab.paint(rect(x, y, width, height), value);
-                        delivered = lab.page.clone();
+                        let area = clip(rect(x, y, width, height), lab.page.shape());
+                        if !is_empty(area) {
+                            lab.paint(area, value);
+                            delivered = lab.page.clone();
+                        }
                     }
                     Step::Skip { x, y, width, height, value } => {
-                        lab.page.fill(rect(x, y, width, height), value);
-                        lab.counter += 1;
+                        let area = clip(rect(x, y, width, height), lab.page.shape());
+                        if !is_empty(area) {
+                            lab.page.fill(area, value);
+                            lab.counter += 1;
+                        }
+                    }
+                    Step::Resize { which, value } => {
+                        lab.resize(SIZES[which], value);
+                        delivered = lab.page.clone();
                     }
                     Step::Lease => {
                         if let Some(image) = lab.leased() {
@@ -936,7 +1215,7 @@ mod tests {
                     }
                 }
             }
-            // Whatever came before, a delivered frame ends equal to the page
+            // A delivered frame ends equal to the page whatever came before
             lab.paint(rect(0, 0, 1, 1), 2000);
             let settled = lab.ring.take();
             prop_assert!(settled.is_some());

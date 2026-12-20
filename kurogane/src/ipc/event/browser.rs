@@ -15,7 +15,7 @@ use crate::ipc::envelope::*;
 use crate::ipc::event::EventSubsystem;
 
 impl EventSubsystem {
-    /// Handle an event message arriving from the renderer (browser-side dispatch).
+    /// Handles an event message from the renderer on the browser side.
     pub fn handle_browser(
         &self,
         frame: &mut Frame,
@@ -105,7 +105,7 @@ impl EventSubsystem {
         browser_outbox::send_owned(frame, &FrameId::of(frame), &reply, payload);
     }
 
-    /// Broadcasts an event to all subscribers of a given event name.
+    /// Broadcasts event `cmd` to all its subscribers.
     ///
     /// Each subscription gets its own message addressed by its id. The
     /// renderer runs exactly the callback of that subscription (which the ACL
@@ -119,7 +119,7 @@ impl EventSubsystem {
             return;
         };
 
-        // Copied out, so no CEF call runs under the lock
+        // Copied out; no CEF call runs under the lock
         let targets: Vec<(Frame, Arc<Document>, u32)> = {
             let subs = self.subscriptions.lock().unwrap();
             let Some(entries) = subs.get(cmd) else {

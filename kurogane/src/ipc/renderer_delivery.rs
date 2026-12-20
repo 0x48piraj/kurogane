@@ -1,9 +1,9 @@
 //! Delivers the browser's messages to the renderer's frames.
 //!
-//! A large ArrayBuffer for the page is filled on a thread of its own, which
+//! A large ArrayBuffer for the page is filled on a thread of its own. That
 //! keeps the main thread free during big transfers. A batch is delivered in
-//! slices, each in a task of its own once the first ran. The page's own
-//! tasks run between them. A full batch starts in a task of its own.
+//! slices. Each slice after the first runs in a task of its own. The page's
+//! own tasks run between them. A full batch starts in a task of its own.
 //! `renderer_inbox` keeps each frame's order. A batch that closes the page's
 //! messages in flight lets the frame's queued messages leave
 //! (`renderer_outbox`).
@@ -37,7 +37,7 @@ struct Arrived {
 }
 
 thread_local! {
-    /// The inbox of the main thread, which receives every message.
+    /// Inbox of the main thread. The main thread receives every message.
     static INBOX: RefCell<Inbox<Frame, Arrived, V8BackingStore>> =
         RefCell::new(Inbox::new(post_delivery));
     /// Whether a task that delivers a full batch is posted.
@@ -48,7 +48,7 @@ fn with_inbox<R>(f: impl FnOnce(&mut Inbox<Frame, Arrived, V8BackingStore>) -> R
     INBOX.with(|inbox| f(&mut inbox.borrow_mut()))
 }
 
-/// Routes a message from the browser after the fills that finished, or
+/// Routes a message from the browser after the fills that finished or
 /// queues it behind its frame's waiting messages.
 pub(crate) fn receive(frame: &mut Frame, message: ReceivedMessage) {
     // A panic must not unwind across this CEF callback
@@ -62,15 +62,15 @@ pub(crate) fn receive(frame: &mut Frame, message: ReceivedMessage) {
 fn arrive(frame: &mut Frame, message: ReceivedMessage) {
     deliver_ready();
 
-    // A payload under the fill size holds no ArrayBuffer that fills, which
-    // spares small messages the decode
+    // A payload under the fill size holds no ArrayBuffer that fills; small
+    // messages skip the decode
     let len = if message.payload().len() < FILL_MIN {
         0
     } else {
         array_buffer_bytes(&message).map_or(0, <[u8]>::len)
     };
-    // A full batch is a burst's, run in a task of its own after the page's
-    // tasks queued meanwhile
+    // A full batch is a burst's. It runs in a task of its own after the
+    // page's tasks queued meanwhile
     let full = message.envelope().subsystem == SUB_BATCH && message.payload().len() >= BATCH_MAX;
     let arrival = with_inbox(|inbox| {
         inbox.arrive(
@@ -114,14 +114,14 @@ fn array_buffer_bytes(message: &ReceivedMessage) -> Option<&[u8]> {
     }
 }
 
-/// Returns the filler thread's queue, starting the thread on first use.
+/// Returns the filler thread's queue. The thread starts on first use.
 fn filler() -> &'static SyncSender<Job<Arrived, V8BackingStore>> {
     static FILLER: OnceLock<SyncSender<Job<Arrived, V8BackingStore>>> = OnceLock::new();
     FILLER.get_or_init(|| {
         // As many jobs as the cap lets wait; a job refused past it is copied
         // on the main thread
         let (sender, jobs) = sync_channel::<Job<Arrived, V8BackingStore>>(MAX_FILLS);
-        // A thread that does not start drops `jobs`, which refuses every fill
+        // A thread that does not start drops `jobs`; that refuses every fill
         let started = std::thread::Builder::new()
             .name("kurogane-fill".into())
             .spawn(move || {
@@ -138,7 +138,7 @@ fn filler() -> &'static SyncSender<Job<Arrived, V8BackingStore>> {
     })
 }
 
-/// Routes every frame's front message while it is ready, then posts the
+/// Routes every frame's front message while it is ready and then posts the
 /// task for a full batch or the rest of one that may now be in front.
 fn deliver_ready() {
     while let Some((mut frame, arrived, filled, _)) = with_inbox(|inbox| inbox.next(false)) {
@@ -151,7 +151,7 @@ fn deliver_ready() {
     }
 }
 
-/// Routes one full batch and the messages ready behind it, then posts the
+/// Routes one full batch and the messages ready behind it and then posts the
 /// next full batch's task.
 fn deliver_deferred() {
     let mut deferred = true;
@@ -164,7 +164,7 @@ fn deliver_deferred() {
         deferred &= !was_deferred;
     }
     // The next full batch's task; one behind a fill waits for the fill's
-    // wake-up, which delivers what is ready and posts it
+    // wake-up. That wake-up delivers what is ready and posts it
     if !deferred && with_inbox(|inbox| inbox.has_deferred()) {
         post_deferral();
     }
@@ -174,7 +174,7 @@ fn deliver_deferred() {
 fn route(frame: &mut Frame, arrived: Arrived, filled: Option<V8BackingStore>) -> Option<Arrived> {
     let envelope = arrived.message.envelope();
     let batch = envelope.subsystem == SUB_BATCH;
-    // A batch closes the frame's oldest messages, as many as it counts, as
+    // A batch closes as many of the frame's oldest messages as it counts when
     // its delivery starts
     let closes = if batch && arrived.from == 0 {
         envelope.correlation_id
@@ -208,7 +208,7 @@ fn route(frame: &mut Frame, arrived: Arrived, filled: Option<V8BackingStore>) ->
     }
 }
 
-/// Posts the task that delivers the next full batch, unless one is posted.
+/// Posts the task that delivers the next full batch unless one is posted.
 /// One is posted at a time. The page's tasks queued meanwhile run first.
 fn post_deferral() {
     if !DEFERRAL_POSTED.replace(true) {
@@ -231,7 +231,7 @@ wrap_task! {
     }
 }
 
-/// Posts a delivery to the main thread, for a fill whose next message may
+/// Posts a delivery to the main thread for a fill whose next message may
 /// never come.
 fn post_delivery() {
     let mut task = DeliverTask::new();

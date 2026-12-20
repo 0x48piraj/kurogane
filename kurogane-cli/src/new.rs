@@ -93,7 +93,7 @@ fn resolve_source(
     }
 }
 
-/// Resolves the project name from the flag, or prompts for it.
+/// Resolves the project name from the flag or prompts for it.
 ///
 /// `--name` cannot smuggle in a name that the prompt would have rejected.
 fn resolve_project_name(name: Option<String>, non_interactive: bool) -> Result<String> {

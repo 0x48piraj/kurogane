@@ -29,10 +29,10 @@ pub(crate) const FILL_MIN: usize = 1024 * 1024;
 /// message still fills when nothing else does.
 pub(crate) const FILL_CAP: usize = 64 * 1024 * 1024;
 
-/// Most fills the cap lets wait at once, the bound of the filler's queue.
+/// Most fills the cap lets wait at once (the bound of the filler's queue).
 pub(crate) const MAX_FILLS: usize = FILL_CAP / FILL_MIN;
 
-/// A message back from its fill, with its store when the fill wrote it.
+/// Message back from its fill with its store when the fill wrote it.
 struct Returned<M, S> {
     fill: u64,
     message: M,
@@ -42,7 +42,7 @@ struct Returned<M, S> {
 /// A message in its frame's queue.
 enum Waiting<M, S> {
     Ready(M, Option<S>),
-    /// Ready, for a delivery task of its own.
+    /// Ready for a delivery task of its own.
     Deferred(M),
     /// It waits for the return of this fill.
     Filling(u64),
@@ -63,7 +63,7 @@ pub(crate) enum Arrival<M, S> {
     Waits,
     /// It waits for a delivery task of its own.
     Defer,
-    /// It waits for this job, which fills its store on another thread.
+    /// It waits for this job that fills its store on another thread.
     Fill(Job<M, S>),
 }
 
@@ -74,9 +74,9 @@ pub(crate) struct Inbox<F, M, S> {
     filling: usize,
     /// Messages that wait for a delivery task of their own.
     deferred: usize,
-    /// The number of the next fill.
+    /// Number of the next fill.
     next_fill: u64,
-    /// Every job hands its message back on this channel. Unbounded, yet the
+    /// Every job hands its message back on this channel. It is unbounded; the
     /// cap bounds the fills that can return.
     back: Sender<Returned<M, S>>,
     returned: Receiver<Returned<M, S>>,
@@ -100,11 +100,11 @@ impl<F, M, S> Inbox<F, M, S> {
     }
 
     /// Takes a message from the browser. It is routed at once when its frame
-    /// has nothing waiting, it needs no fill and it is not `deferred`; else
-    /// it waits in order. `frame` gives its frame's id and the handle to
-    /// route it with. `store` makes the store an ArrayBuffer of `len` bytes
-    /// is filled into. Each runs only when needed, since both cost a call
-    /// into CEF.
+    /// has nothing waiting, it needs no fill and it is not `deferred`;
+    /// otherwise it waits in order. `frame` gives its frame's id and the
+    /// handle to route it with. `store` makes the store an ArrayBuffer of
+    /// `len` bytes is filled into. Each runs only when needed; both cost a
+    /// call into CEF.
     pub(crate) fn arrive(
         &mut self,
         frame: impl FnOnce() -> (FrameId, F),
@@ -158,12 +158,12 @@ impl<F, M, S> Inbox<F, M, S> {
         }
     }
 
-    /// Takes the first frame's front message that nothing holds back, with
-    /// the store its fill wrote and whether it was deferred. A deferred one
-    /// only when `deferred`.
+    /// Takes the first frame's front message that nothing holds back. It
+    /// comes with the store its fill wrote and whether it was deferred. A
+    /// deferred one comes only when `deferred` is true.
     pub(crate) fn next(&mut self, deferred: bool) -> Option<(F, M, Option<S>, bool)> {
-        // Every fill keeps an entry until it is delivered, so no return is on
-        // its way to an empty inbox
+        // Every fill keeps an entry until it is delivered; no return is on its
+        // way to an empty inbox
         if self.queues.is_empty() {
             return None;
         }
@@ -185,7 +185,7 @@ impl<F, M, S> Inbox<F, M, S> {
                     Waiting::Deferred(message) if deferred => {
                         Some((id.clone(), entry.frame, message, None, entry.filling, true))
                     }
-                    // Its own task, or its fill, still to come
+                    // Its own task or its fill is still to come
                     waiting @ (Waiting::Deferred(_) | Waiting::Filling(_)) => {
                         queue.push_front(Entry { waiting, ..entry });
                         None
@@ -200,7 +200,7 @@ impl<F, M, S> Inbox<F, M, S> {
         Some((frame, message, store, was_deferred))
     }
 
-    /// Puts the rest of a message back in front of its frame's queue, for a
+    /// Puts the rest of a message back in front of its frame's queue for a
     /// delivery task of its own.
     pub(crate) fn resume(&mut self, id: FrameId, frame: F, message: M) {
         self.deferred += 1;
@@ -232,8 +232,8 @@ impl<F, M, S> Inbox<F, M, S> {
     }
 }
 
-/// A fill for another thread. It hands its message back however it ends,
-/// run, refused or dropped, a panic included.
+/// Fill for another thread. It hands its message back however it ends (run,
+/// refused or dropped) even on a panic.
 pub(crate) struct Job<M, S> {
     fill: u64,
     work: Option<(M, S)>,
@@ -242,7 +242,7 @@ pub(crate) struct Job<M, S> {
 }
 
 impl<M, S> Job<M, S> {
-    /// Runs `write` on the message and its store, then hands both back. A
+    /// Runs `write` on the message and its store and then hands both back. A
     /// store `write` refused stays behind.
     pub(crate) fn run(mut self, write: impl FnOnce(&M, &mut S) -> bool) {
         let Some((message, store)) = self.work.as_mut() else {

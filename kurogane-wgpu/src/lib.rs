@@ -5,8 +5,8 @@
 //! on its own device and queue. Nothing here touches the host's queue but a
 //! barrier the backend asks for.
 //!
-//! The host makes its device on the GPU the browser runs on, which [`adapter`]
-//! finds, with the features of [`required_features`].
+//! The host makes its device on the browser's GPU (found by [`adapter`]) with
+//! the features of [`required_features`].
 //!
 //! ```no_run
 //! # async fn example(
@@ -14,7 +14,7 @@
 //! #     app: kurogane::AppInstance,
 //! #     browser: kurogane::OffscreenBrowser,
 //! # ) -> Result<(), Box<dyn std::error::Error>> {
-//! let gpu = app.gpu_adapter().ok_or("an application without gpu_frames")?;
+//! let gpu = app.gpu_adapter()?;
 //! let adapter = kurogane_wgpu::adapter(&instance, wgpu::Backends::PRIMARY, gpu)
 //!     .await
 //!     .ok_or("no adapter on the browser's GPU")?;
@@ -26,7 +26,7 @@
 //!     .await?;
 //! let mut frames = kurogane_wgpu::Frames::new(&device, &queue, browser.gpu_frames())?;
 //!
-//! // Each redraw takes the newest frame, which returns the one shown before
+//! // Each redraw takes the newest frame and returns the one shown before
 //! let mut shown = None;
 //! if let Some(frame) = frames.latest()? {
 //!     shown = Some(frame);
@@ -48,7 +48,10 @@ mod vulkan;
 use std::collections::HashMap;
 use std::fmt;
 
-use kurogane::{GpuAdapter, GpuFrame, GpuFrames, PixelRect, SlotId, TextureFormat};
+use kurogane::{
+    GpuAdapter, GpuFrame, GpuFrames, GpuFramesError, GpuFramesErrorKind, PixelRect, SlotId,
+    TextureFormat,
+};
 
 /// Blend state a frame's premultiplied alpha takes.
 pub const BLEND: wgpu::BlendState = wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING;
@@ -63,8 +66,8 @@ pub enum ImportError {
     WrongAdapter,
     /// The device was made without these features.
     MissingFeatures(wgpu::Features),
-    /// A slot did not import, for the reason named.
-    Slot(String),
+    /// A slot did not import for the reason it holds.
+    Slot(GpuFramesError),
 }
 
 impl fmt::Display for ImportError {
@@ -75,12 +78,24 @@ impl fmt::Display for ImportError {
             Self::MissingFeatures(features) => {
                 write!(f, "the device lacks features {features:?}")
             }
-            Self::Slot(problem) => write!(f, "a slot did not import: {problem}"),
+            Self::Slot(_) => write!(f, "a slot did not import"),
         }
     }
 }
 
-impl std::error::Error for ImportError {}
+impl std::error::Error for ImportError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Slot(error) => Some(error),
+            Self::UnsupportedBackend | Self::WrongAdapter | Self::MissingFeatures(_) => None,
+        }
+    }
+}
+
+/// Returns the error of a slot that did not import with `kind` and `message`.
+fn slot_error(kind: GpuFramesErrorKind, message: impl Into<String>) -> ImportError {
+    ImportError::Slot(GpuFramesError::new(kind, message))
+}
 
 /// Returns the features a device on `adapter` needs to import a ring.
 pub fn required_features(adapter: &wgpu::Adapter) -> wgpu::Features {
@@ -91,7 +106,8 @@ pub fn required_features(adapter: &wgpu::Adapter) -> wgpu::Features {
     }
 }
 
-/// Returns the adapter of `instance` on the GPU `gpu`, None when it shows none.
+/// Returns the adapter of `instance` on the GPU `gpu` with the features of
+/// [`required_features`] or None when it shows none.
 ///
 /// An instance leaves out a driver that claims no conformance unless its flags
 /// hold [`wgpu::InstanceFlags::ALLOW_UNDERLYING_NONCOMPLIANT_ADAPTER`].
@@ -104,7 +120,9 @@ pub async fn adapter(
         .enumerate_adapters(backends)
         .await
         .into_iter()
-        .find(|adapter| gpu_of(adapter, gpu))
+        .find(|adapter| {
+            gpu_of(adapter, gpu) && adapter.features().contains(required_features(adapter))
+        })
 }
 
 /// Returns whether `adapter` is the GPU `gpu`.
@@ -121,7 +139,7 @@ fn gpu_of(adapter: &wgpu::Adapter, gpu: GpuAdapter) -> bool {
 }
 
 /// Backend the device runs on.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 enum Backend {
     #[cfg(windows)]
     Dx12,
@@ -218,9 +236,19 @@ pub struct Frames {
     queue: wgpu::Queue,
     ring: GpuFrames,
     backend: Backend,
+    /// Imported slots the ring still holds.
     slots: HashMap<SlotId, Slot>,
-    /// Size of the newest frame; a slot of another goes
-    size: (u32, u32),
+}
+
+// Written out since the imported slots say little worth printing
+impl fmt::Debug for Frames {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Frames")
+            .field("ring", &self.ring)
+            .field("backend", &self.backend)
+            .field("slots", &self.slots.len())
+            .finish_non_exhaustive()
+    }
 }
 
 impl Frames {
@@ -228,8 +256,10 @@ impl Frames {
     ///
     /// # Errors
     ///
-    /// [`ImportError::UnsupportedBackend`], [`ImportError::WrongAdapter`] or
-    /// [`ImportError::MissingFeatures`].
+    /// [`ImportError::UnsupportedBackend`] for a device on a backend without a
+    /// ring import, [`ImportError::WrongAdapter`] for a device on another GPU
+    /// than the ring and [`ImportError::MissingFeatures`] for a device without
+    /// the features its backend needs.
     pub fn new(
         device: &wgpu::Device,
         queue: &wgpu::Queue,
@@ -249,27 +279,26 @@ impl Frames {
             ring,
             backend,
             slots: HashMap::new(),
-            size: (0, 0),
         })
     }
 
-    /// Leases the newest frame not yet leased, None when no new one waits.
+    /// Leases the newest frame not yet leased or returns None when no new one
+    /// waits.
     ///
-    /// A host keeps showing the [`Frame`] it holds until a newer one comes,
-    /// then drops the old one.
+    /// A host keeps showing the [`Frame`] it holds and drops it only once a
+    /// newer one comes.
     ///
     /// # Errors
     ///
     /// [`ImportError::Slot`] for a slot the device cannot import.
     pub fn latest(&mut self) -> Result<Option<Frame>, ImportError> {
+        // A lease that outlives a resize or a lost device ends after the new
+        // slots have been imported; drop its import as soon as the ring lets
+        // it go instead of waiting for another cache miss.
+        self.slots.retain(|id, _| self.ring.holds(*id));
         let Some(lease) = self.ring.latest() else {
             return Ok(None);
         };
-        let size = (lease.width(), lease.height());
-        if size != self.size {
-            self.size = size;
-            self.slots.clear();
-        }
         let slot = match self.slots.get(&lease.slot()) {
             Some(slot) => slot.clone(),
             None => {
@@ -294,7 +323,13 @@ impl Frames {
     fn import(&self, lease: &GpuFrame) -> Result<Slot, ImportError> {
         let format = match lease.format() {
             TextureFormat::Rgba8 => wgpu::TextureFormat::Rgba8Unorm,
-            _ => wgpu::TextureFormat::Bgra8Unorm,
+            TextureFormat::Bgra8 => wgpu::TextureFormat::Bgra8Unorm,
+            other => {
+                return Err(slot_error(
+                    GpuFramesErrorKind::Unsupported,
+                    format!("a slot of format {other:?}, which this version does not import"),
+                ));
+            }
         };
         let srgb = format.add_srgb_suffix();
         let view_formats = [srgb];
@@ -329,22 +364,34 @@ impl Frames {
 
 /// Frame leased as a texture of the host's device.
 ///
-/// Dropped after the last submission that reads it, the frame returns to its
-/// ring once the queue has finished the work submitted so far. The queue's next
+/// A frame dropped after the last submission that reads it returns to its ring
+/// once the queue has finished the work submitted so far. The queue's next
 /// submit or poll finds that work done.
+#[must_use = "a frame dropped at once gives its slot back unseen"]
 pub struct Frame {
     device: wgpu::Device,
     queue: wgpu::Queue,
     backend: Backend,
     slot: Slot,
     valid: PixelRect,
-    /// Held until the queue's work on the frame is done
+    /// Lease held until the queue's work on the frame is done.
     lease: Option<GpuFrame>,
 }
 
+// Written out since the texture and its views say little worth printing
+impl fmt::Debug for Frame {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Frame")
+            .field("slot", &self.slot.id)
+            .field("valid", &self.valid)
+            .field("backend", &self.backend)
+            .finish_non_exhaustive()
+    }
+}
+
 impl Frame {
-    /// Name of the frame's slot, which stays with its texture. A host's bind
-    /// groups can key on it.
+    /// Name of the frame's slot. It stays with its texture; a host's bind groups
+    /// can key on it.
     pub fn slot(&self) -> SlotId {
         self.slot.id
     }
@@ -354,14 +401,18 @@ impl Frame {
         &self.slot.texture
     }
 
-    /// View of the frame's pixels as CEF gives them, sRGB-encoded with
-    /// premultiplied alpha, for a host that composes in sRGB.
+    /// View of the frame's pixels as CEF gives them (sRGB-encoded with
+    /// premultiplied alpha) for a host that composes in sRGB.
     pub fn view(&self) -> &wgpu::TextureView {
         &self.slot.view
     }
 
-    /// View of the frame that decodes sRGB when sampled, for a host that
-    /// composes in linear light.
+    /// View of the frame for a host that composes in linear light. Sampling it
+    /// decodes sRGB.
+    ///
+    /// Decoding premultiplied values darkens translucent edges.
+    /// A host that needs them exact samples [`view`](Self::view) and in its
+    /// shader divides by alpha, decodes sRGB and multiplies by alpha again.
     pub fn srgb_view(&self) -> &wgpu::TextureView {
         &self.slot.srgb_view
     }
@@ -376,7 +427,15 @@ impl Drop for Frame {
     fn drop(&mut self) {
         self.backend
             .release(&self.device, &self.queue, &self.slot.texture);
-        let lease = self.lease.take();
-        self.queue.on_submitted_work_done(move || drop(lease));
+        // No raw release counts as a use of the texture to wgpu
+        let held = (self.lease.take(), self.slot.clone());
+        self.queue.on_submitted_work_done(move || drop(held));
     }
 }
+
+const _: () = {
+    const fn assert_send_sync<T: Send + Sync>() {}
+    assert_send_sync::<Frames>();
+    assert_send_sync::<Frame>();
+    assert_send_sync::<ImportError>();
+};

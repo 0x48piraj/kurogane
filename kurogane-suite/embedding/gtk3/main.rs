@@ -1,20 +1,20 @@
 //! Chromium as a child browser in a window GTK 3 makes and a main loop GTK runs.
 //!
 //! GTK runs its own glib main loop with `gtk::main`. Kurogane's pump drains
-//! glib's default main context too, the one GTK's loop runs. A one-shot glib
+//! glib's default main context too (the one GTK's loop runs). A one-shot glib
 //! timeout pumps Chromium at the earliest deadline it asked for and at least
 //! every 33 ms. The scheduler reaches the loop from any thread through
 //! `MainContext::invoke`.
 //!
-//! GTK runs on X11, where Chromium needs its parent. The browser fills the
+//! GTK runs on X11 since Chromium needs its parent there. The browser fills the
 //! window's own X11 window.
 //!
 //! GTK keeps the keyboard focus on its own window. The host gives it to the
 //! browser whenever the window gains it.
 //!
 //! Closing the window closes the browser first. The loop keeps pumping until
-//! should_shutdown() turns true, then hides the window, shuts Kurogane down and
-//! leaves GTK's main loop.
+//! should_shutdown() turns true. Only then does it hide the window, shut
+//! Kurogane down and leave GTK's main loop.
 
 #[cfg(target_os = "linux")]
 mod host {
@@ -41,12 +41,12 @@ mod host {
     }
 
     thread_local! {
-        /// The host once GTK's loop runs. glib can run the scheduler's callback
-        /// on the scheduler's own thread, where this stays empty.
+        /// Host once GTK's loop runs. glib can run the scheduler's callback on
+        /// the scheduler's own thread; this stays empty there.
         static HOST: OnceCell<Host> = const { OnceCell::new() };
     }
 
-    /// Runs `f` with the host, on the main thread once GTK's loop runs.
+    /// Runs `f` with the host on the main thread once GTK's loop runs.
     fn with_host(f: impl FnOnce(&Host)) {
         HOST.with(|host| {
             if let Some(host) = host.get() {
@@ -87,14 +87,14 @@ mod host {
             *self.timer.borrow_mut() = Some((timer, at));
         }
 
-        /// Pumps Chromium, then arms the next timeout or leaves GTK's loop once
-        /// the browser has closed.
+        /// Pumps Chromium and then arms the next timeout or leaves GTK's loop
+        /// once the browser has closed.
         fn pump(&self) {
             if !self.schedule.pump(&self.runtime) {
                 return;
             }
             if self.runtime.should_shutdown() {
-                // The browser is gone, whatever closed it; the window goes first
+                // The browser is gone whatever closed it; the window goes first
                 self.window.hide();
                 self.runtime.shutdown();
                 gtk::main_quit();
@@ -126,7 +126,7 @@ mod host {
     impl HasWindowHandle for Parent {
         fn window_handle(&self) -> Result<WindowHandle<'_>, HandleError> {
             let raw = RawWindowHandle::Xlib(XlibWindowHandle::new(self.0));
-            // SAFETY: GTK keeps the window until the loop ends, after its
+            // SAFETY: GTK keeps the window until the loop ends after its
             // browser has closed
             Ok(unsafe { WindowHandle::borrow_raw(raw) })
         }
@@ -135,7 +135,7 @@ mod host {
     /// Returns the window's whole area in the device pixels X11 places a child
     /// window in.
     fn client_bounds(window: &gtk::Window) -> BrowserBounds {
-        // The default size until the window is mapped, the configured one
+        // The default size until the window is mapped and the configured one
         // after; GTK lays the window out only once its loop runs
         let (width, height) = window.size();
         let scale = window.scale_factor();
@@ -165,14 +165,14 @@ mod host {
     /// Runs the GTK host until its window has closed.
     pub fn run() {
         let (runtime, schedule) = embedding::start(|| {
-            // Runs the callback on the thread that runs the default context,
-            // GTK's main loop
+            // Runs the callback on the thread that runs the default context
+            // (GTK's main loop)
             MainContext::default().invoke(|| with_host(Host::rearm));
         })
         .expect("Kurogane failed to start");
 
-        // CEF parents a child browser to an X11 window on Linux, under
-        // XWayland in a Wayland session
+        // On Linux CEF parents a child browser to an X11 window (under
+        // XWayland in a Wayland session)
         gtk::gdk::set_allowed_backends("x11");
         gtk::init().expect("GTK failed to start");
 
@@ -203,8 +203,8 @@ mod host {
             Propagation::Proceed
         });
         // Chromium's window takes the X screen's default visual and fails under
-        // a parent of another one. GDK gives windows a GL visual of its own,
-        // its system visual included, unless told
+        // a parent of another one. GDK gives windows a GL visual of its own
+        // (its system visual included) unless told
         if let Some(visual) = default_visual(&window) {
             window.set_visual(Some(visual.upcast_ref()));
         }

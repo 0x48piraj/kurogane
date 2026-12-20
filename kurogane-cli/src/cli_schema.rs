@@ -1,5 +1,4 @@
-//! Machine-readable description of the command-line interface and the
-//! `kurogane.toml` manifest.
+//! Machine-readable schemas of the CLI and the `kurogane.toml` manifest.
 //!
 //! Test builds only. `the_schemas_serialize` writes both to the file
 //! `KUROGANE_CLI_SCHEMA_OUT` names; the website's CLI and manifest references
@@ -11,7 +10,7 @@ use serde::Serialize;
 
 use crate::config::PackagingConfig;
 
-/// The CLI's command tree and the manifest's JSON Schema.
+/// CLI's command tree and the manifest's JSON Schema.
 #[derive(Serialize)]
 struct Schemas {
     cli: CommandSchema,
@@ -29,7 +28,7 @@ struct CommandSchema {
     subcommands: Vec<CommandSchema>,
 }
 
-/// One argument, positional or a flag.
+/// One argument (positional or a flag).
 #[derive(Serialize)]
 struct ArgSchema {
     id: String,
@@ -63,9 +62,9 @@ fn schemas(mut command: Command) -> Schemas {
     }
 }
 
-/// Returns the schema of `command`, which has been built.
+/// Returns the schema of the built `command`.
 ///
-/// A global argument is described once, on the root command.
+/// A global argument is described once on the root command.
 fn describe(command: &mut Command, root: bool) -> CommandSchema {
     let usage = command.render_usage().to_string();
     let usage = usage.trim_start_matches("Usage: ").to_owned();

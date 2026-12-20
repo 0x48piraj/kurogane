@@ -35,7 +35,7 @@ impl EventSubsystem {
         }
     }
 
-    /// Removes the subscriptions of `document`, which has ended.
+    /// Removes the subscriptions of the ended `document`.
     ///
     /// Returns the number of subscriptions removed.
     pub(crate) fn remove_document(&self, document: DocumentKey) -> usize {
@@ -50,8 +50,8 @@ impl EventSubsystem {
         total
     }
 
-    /// Removes subscription `id` of `event_name` if the document of `ctx`
-    /// made it, returning true if found.
+    /// Removes subscription `id` of `event_name` when the document of `ctx`
+    /// made it. Returns whether it was removed.
     pub fn remove_subscription(&self, event_name: &str, id: u32, ctx: &IpcContext) -> bool {
         let mut subs = self.subscriptions.lock().unwrap();
         let Some(entries) = subs.get_mut(event_name) else {

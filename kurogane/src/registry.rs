@@ -1,4 +1,4 @@
-//! The browsers and windows the runtime tracks.
+//! Browsers and windows the runtime tracks.
 
 use tanso::Browser;
 
@@ -21,18 +21,18 @@ pub(crate) struct Registry {
 /// registry's guard is gone.
 pub(crate) struct Closed {
     pub(crate) id: BrowserId,
-    /// Browsers Chromium opened on its own, which close with the
-    /// application's last browser
+    /// Browsers Chromium opened on its own. They close with the application's
+    /// last browser.
     pub(crate) stragglers: Vec<Browser>,
-    /// No browser is left
+    /// Whether no browser is left.
     pub(crate) last: bool,
-    /// The browser's entry, to release outside the lock. CEF calls back into
+    /// Browser entry to release outside the lock. CEF calls back into
     /// Kurogane as what it holds goes (a download waiting for its Save As
-    /// cancels, a waiting permission request is answered). Its waiting
-    /// permissions are to deny and its file dialogs to cancel
+    /// cancels and a waiting permission request is answered). Its waiting
+    /// permissions are to deny and its file dialogs to cancel.
     pub(crate) entry: BrowserEntry,
-    /// The application window the browser showed, whose close the
-    /// application hears of (crate::window_closing)
+    /// Application window the browser showed. The application hears of its
+    /// close (crate::window_closing).
     pub(crate) closing: Option<Closing>,
 }
 
@@ -44,10 +44,10 @@ impl Registry {
         }
     }
 
-    /// Forgets `browser`, which CEF has closed (OnBeforeClose), together with
-    /// its window's link to it in one update. No reader sees a window that
-    /// names a closed browser. An application window lets go of its name in
-    /// it too. None for a browser never registered.
+    /// Forgets the closed `browser` (OnBeforeClose) and its window's link to
+    /// it in one update. No reader sees a window that names a closed browser.
+    /// An application window lets go of its name in it too. None for a
+    /// browser never registered.
     pub(crate) fn browser_closed(&mut self, browser: &Browser) -> Option<Closed> {
         let id = self.browsers.find_id_by_browser(browser)?;
         let window = self.windows.window_id_for_browser(id);

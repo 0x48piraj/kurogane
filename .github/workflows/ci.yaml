@@ -107,7 +107,7 @@ jobs:
 
       # Library tests and doctests; the suite's examples require a display
       - name: Test runtime
-        run: cargo test -p kurogane --locked
+        run: cargo test -p kurogane -p kurogane-winit --locked
 
       - name: Test frame ring
         run: cargo test -p kurogane -p kurogane-wgpu --features kurogane/gpu-frames --locked
@@ -117,7 +117,7 @@ jobs:
         run: cargo build -p kurogane-suite --examples --locked
 
       - name: Clippy
-        run: cargo clippy -p kurogane -p kurogane-suite --all-targets --locked -- -D warnings
+        run: cargo clippy -p kurogane -p kurogane-suite -p kurogane-winit --all-targets --locked -- -D warnings
 
       - name: Clippy frame ring
         run: cargo clippy -p kurogane -p kurogane-wgpu --all-targets --features kurogane/gpu-frames --locked -- -D warnings

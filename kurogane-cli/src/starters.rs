@@ -84,12 +84,12 @@ const STARTERS: &[Starter] = &[
     },
 ];
 
-/// Find a starter by name.
+/// Returns the starter called `name`.
 pub fn find(name: &str) -> Option<&'static Starter> {
     STARTERS.iter().find(|s| s.name == name)
 }
 
-/// Select a starter interactively.
+/// Selects a starter interactively.
 pub fn choose(non_interactive: bool) -> Result<&'static Starter> {
     if non_interactive {
         bail!(
@@ -129,7 +129,7 @@ pub fn choose(non_interactive: bool) -> Result<&'static Starter> {
     }
 }
 
-/// Resolves the starter language from the flag, or selects it interactively.
+/// Resolves the starter language from the flag or selects it interactively.
 pub fn resolve_language(
     starter: &Starter,
     requested: Option<String>,
@@ -166,7 +166,7 @@ fn supported_languages(starter: &Starter) -> String {
         .join(", ")
 }
 
-/// Select a starter language interactively.
+/// Selects a starter language interactively.
 fn choose_language(starter: &Starter, non_interactive: bool) -> Result<Option<&'static str>> {
     if starter.languages.len() <= 1 {
         return Ok(starter.languages.first().map(|l| l.value));

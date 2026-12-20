@@ -1,18 +1,28 @@
 //! Focused-field reports from the renderer.
 //!
-//! The renderer tells the browser what the focused field takes and, in the
-//! main frame, where it sits. An offscreen browser hears them as its
+//! The renderer tells the browser what the focused field takes and where a
+//! field of the main frame sits. An offscreen browser hears them as its
 //! [`InputPurpose`] and [`ImeArea`](super::OffscreenEvent::ImeArea).
+
+use std::cell::RefCell;
+use std::collections::HashMap;
 
 use tanso::*;
 
 use super::OffscreenClient;
 use super::events::{InputPurpose, OffscreenEvent};
 use super::frame::PixelRect;
+use super::paint::PainterKey;
+
+thread_local! {
+    /// CEF's identifier of the frame each offscreen browser's purpose came
+    /// from. Only CEF's UI thread has any.
+    static OWNERS: RefCell<HashMap<PainterKey, String>> = RefCell::new(HashMap::new());
+}
 
 /// Process message of a focused field from the renderer. It holds the
-/// purpose's number, then the field's bounds in device pixels for a field of
-/// the main frame.
+/// purpose's number followed by the field's bounds in device pixels for a
+/// field of the main frame.
 pub(crate) const FOCUSED_FIELD: &str = "kurogane-focused-field";
 
 /// Purposes by their number in the message.
@@ -27,8 +37,8 @@ const PURPOSES: [InputPurpose; 8] = [
     InputPurpose::Search,
 ];
 
-/// Returns what `node` takes. A text field goes by its `type`, a text area or
-/// editable element is Text and any other node None.
+/// Returns what `node` takes. A text field goes by its `type`. A text area or
+/// editable element is Text; any other node is None.
 fn purpose_of(node: Option<&Domnode>) -> InputPurpose {
     let Some(node) = node.filter(|node| node.is_editable() != 0) else {
         return InputPurpose::None;
@@ -49,8 +59,9 @@ fn purpose_of(node: Option<&Domnode>) -> InputPurpose {
     }
 }
 
-/// Returns the message reporting `node` as the focused node, with its bounds
-/// when it is a field of the main frame (`in_main_frame`). Renderer side.
+/// Returns the message reporting `node` as the focused node. The message holds
+/// its bounds when it is a field of the main frame (`in_main_frame`). Renderer
+/// side.
 pub(crate) fn report(in_main_frame: bool, node: Option<&Domnode>) -> Option<ProcessMessage> {
     let purpose = purpose_of(node);
     let message = process_message_create(&CefString::from(FOCUSED_FIELD))?;
@@ -72,10 +83,15 @@ pub(crate) fn report(in_main_frame: bool, node: Option<&Domnode>) -> Option<Proc
     Some(message)
 }
 
-/// Queues the purpose and area a focused-field `message` reports for
-/// `offscreen`. Returns whether `message` was one. Browser side; the
-/// renderer's numbers are checked, not trusted.
-pub(crate) fn take(offscreen: &OffscreenClient, message: &ProcessMessage) -> bool {
+/// Queues the purpose and area a focused-field `message` of `frame` in
+/// `browser` reports for `offscreen`. Returns whether `message` was one.
+/// Browser side; the renderer's numbers are checked rather than trusted.
+pub(crate) fn take(
+    offscreen: &OffscreenClient,
+    browser: &Browser,
+    frame: &Frame,
+    message: &ProcessMessage,
+) -> bool {
     if !is_report(message) {
         return false;
     }
@@ -84,17 +100,54 @@ pub(crate) fn take(offscreen: &OffscreenClient, message: &ProcessMessage) -> boo
     };
     let number = usize::try_from(args.int(0)).unwrap_or(0);
     let purpose = PURPOSES.get(number).copied().unwrap_or(InputPurpose::None);
+    if !stands(offscreen.key, browser, frame, purpose) {
+        return true;
+    }
     offscreen.push(OffscreenEvent::InputPurpose(purpose));
-    if args.size() == 5 && purpose != InputPurpose::None {
+    let field = (args.size() == 5 && purpose != InputPurpose::None).then(|| {
         let rect = Rect {
             x: args.int(1),
             y: args.int(2),
             width: args.int(3),
             height: args.int(4),
         };
-        offscreen.push(OffscreenEvent::ImeArea(PixelRect::from_cef(&rect)));
+        PixelRect::from_cef(&rect)
+    });
+    offscreen.shared.set_ime_field(field);
+    if let Some(area) = field {
+        offscreen.push(OffscreenEvent::ImeArea(area));
     }
     true
+}
+
+/// Returns whether `frame`'s report of `purpose` stands for the browser of
+/// `key` in `browser`. A move of the focus between frames reports from both in
+/// either order. A field's purpose holds until its own frame reports none or
+/// leaves the browser.
+fn stands(key: PainterKey, browser: &Browser, frame: &Frame, purpose: InputPurpose) -> bool {
+    let id = CefString::from(&frame.identifier()).to_string();
+    if purpose != InputPurpose::None {
+        OWNERS.with_borrow_mut(|owners| owners.insert(key, id));
+        return true;
+    }
+    let owner = OWNERS.with_borrow(|owners| owners.get(&key).cloned());
+    let elsewhere = owner.is_some_and(|owner| owner != id && in_browser(browser, &owner));
+    if !elsewhere {
+        OWNERS.with_borrow_mut(|owners| owners.remove(&key));
+    }
+    !elsewhere
+}
+
+/// Returns whether the frame CEF identifies as `id` is still in `browser`.
+fn in_browser(browser: &Browser, id: &str) -> bool {
+    browser
+        .frame_by_identifier(&CefString::from(id))
+        .is_some_and(|frame| frame.is_valid() != 0)
+}
+
+/// Forgets the closed browser of `key`.
+pub(crate) fn forget(key: PainterKey) {
+    OWNERS.with_borrow_mut(|owners| owners.remove(&key));
 }
 
 /// Returns whether `message` is a focused-field report.

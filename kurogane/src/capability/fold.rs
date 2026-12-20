@@ -1,4 +1,4 @@
-//! How each platform's filesystems compare names, as a value.
+//! Name comparison of each platform's filesystems as a value.
 //!
 //! [`Rules`] folds characters the way one platform's volumes compare names.
 //! It inverts that fold so a glob class written against raw characters can
@@ -7,25 +7,25 @@
 //! runs on every host and each platform's fold is tested everywhere.
 //!
 //! Each fold identifies at least the names the platform's filesystems treat
-//! as one. Folding can only make a deny rule match more, never less.
+//! as one. Folding can only make a deny rule match more and never less.
 
 use std::collections::HashMap;
 use std::sync::OnceLock;
 
 use unicode_normalization::UnicodeNormalization;
 
-/// One platform's way of comparing names, character by character.
+/// One platform's way of comparing names character by character.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Rules {
-    /// Windows rules, as NTFS compares names. A character folds to its simple
-    /// uppercase when that is one character and to itself otherwise (`ß`
-    /// stays `ß`).
+    /// Windows rules matching NTFS name comparison. A character folds to its
+    /// simple uppercase when that is one character and to itself otherwise
+    /// (`ß` stays `ß`).
     Uppercase,
     /// macOS and Linux rules. APFS and HFS+ are case- and
-    /// normalization-insensitive by default, as are Linux casefolded
-    /// directories. NFD, case lowered, raised and lowered again,
-    /// default-ignorable code points dropped, NFD again. In a case-sensitive
-    /// directory names differing only in case fold alike too.
+    /// normalization-insensitive by default. So are Linux casefolded
+    /// directories. The fold is NFD, case lowered, raised and lowered again,
+    /// default-ignorable code points dropped and NFD again. In a
+    /// case-sensitive directory names differing only in case fold alike too.
     Normalized,
     /// Rules elsewhere. Names compare as they are.
     Exact,
@@ -35,8 +35,7 @@ impl Rules {
     /// This platform's rules.
     pub(crate) const NATIVE: Rules = Rules::of(std::env::consts::OS);
 
-    /// The rules of the operating system `os`, as `std::env::consts::OS`
-    /// names it.
+    /// Rules of the operating system `os` as `std::env::consts::OS` names it.
     pub(crate) const fn of(os: &str) -> Rules {
         match os.as_bytes() {
             b"windows" => Rules::Uppercase,
@@ -56,10 +55,10 @@ impl Rules {
                     _ => c,
                 }
             })),
-            // Lowered before it is raised: `ẞ` uppercases to itself and
-            // lowercases to `ß`, which only uppercasing folds to `ss`, as `ß`
-            // itself folds. Every character then folds as with case mapped
-            // twice over, and folding again changes nothing
+            // Lowering comes before raising. `ẞ` uppercases to itself and
+            // lowercases to `ß`; only uppercasing folds `ß` to `ss`. Lowering
+            // first folds `ẞ` as `ß` itself folds. Every character thus folds
+            // as with case mapped twice over; folding again changes nothing
             // (`the_fold_is_stable`)
             Rules::Normalized => out.extend(
                 chars
@@ -74,7 +73,7 @@ impl Rules {
         }
     }
 
-    /// The fold inverted, built once per rule set on first use.
+    /// Returns the inverted fold. Each rule set builds it once on first use.
     pub(crate) fn inverse(self) -> &'static Inverse {
         static UPPERCASE: OnceLock<Inverse> = OnceLock::new();
         static NORMALIZED: OnceLock<Inverse> = OnceLock::new();
@@ -88,18 +87,18 @@ impl Rules {
     }
 }
 
-/// The most base characters one character's fold has.
+/// Most base characters one character's fold has.
 pub(crate) const MAX_FOLD_STARTERS: usize = 3;
 
-/// Whether `c` is a base character (canonical combining class 0) rather than
-/// a combining mark.
+/// Returns whether `c` is a base character (canonical combining class 0)
+/// rather than a combining mark.
 pub(crate) fn is_starter(c: char) -> bool {
     unicode_normalization::char::canonical_combining_class(c) == 0
 }
 
-/// Returns `true` if `c` is a Unicode `Default_Ignorable_Code_Point` stripped
-/// during filename normalization on Linux casefold (`chattr +F`) and macOS
-/// (APFS/HFS+).
+/// Returns whether `c` is a Unicode `Default_Ignorable_Code_Point` stripped
+/// during Linux casefold (`chattr +F`) and macOS (APFS and HFS+) filename
+/// normalization.
 fn ignorable(c: char) -> bool {
     matches!(
         c,
@@ -123,27 +122,25 @@ fn ignorable(c: char) -> bool {
     )
 }
 
-/// One rule set's fold, inverted.
+/// One rule set's inverted fold.
 pub(crate) struct Inverse {
-    /// The lead of a fold with at most one base character, to the characters
-    /// with that fold.
+    /// Characters by the lead of their fold when it has at most one base
+    /// character.
     leads: HashMap<char, Vec<char>>,
-    /// The base characters of a fold with several, to the characters with
-    /// that fold.
+    /// Characters by the base characters of their fold when it has several.
     starters: HashMap<Vec<char>, Vec<char>>,
 }
 
 impl Inverse {
-    /// Yields `folded` and every character whose fold is `folded`, alone or
+    /// Yields `folded` and every character whose fold is `folded` alone or
     /// followed by combining marks.
     ///
     /// It inverts the fold of one character. That is Windows' simple
     /// uppercase and elsewhere the lead of a normalized fold (for example `É`
-    /// to `e` + U+0301).
-    /// Matching the lead whatever marks follow it is conservative;
-    /// over-matching only denies more. A character whose fold has several
-    /// base characters is found through [`unfold_starters`](Self::unfold_starters)
-    /// instead.
+    /// to `e` + U+0301). Matching the lead whatever marks follow it is
+    /// conservative; over-matching only denies more. A character whose fold
+    /// has several base characters is found through
+    /// [`unfold_starters`](Self::unfold_starters) instead.
     pub(crate) fn unfold(&self, folded: char) -> impl Iterator<Item = char> + '_ {
         let unfolded = self.leads.get(&folded).into_iter().flatten().copied();
         std::iter::once(folded).chain(unfolded)
@@ -179,9 +176,9 @@ impl Inverse {
     }
 }
 
-/// What the inverse needs of one character's fold, taken as it is folded.
-/// That is its lead, whether more follows and its base characters when it
-/// has several (allocated only then).
+/// What the inverse needs of one character's fold as it is folded. That is
+/// its lead, whether more follows and its base characters when it has
+/// several (allocated only then).
 #[derive(Default)]
 struct Shape {
     lead: Option<char>,
@@ -198,7 +195,7 @@ impl Extend<char> for Shape {
             };
             self.more = true;
             // A fold never puts a mark before its first base character
-            // (`unfold_inverts_fold`), so the lead is one
+            // (`unfold_inverts_fold`); the lead is one
             if is_starter(f) {
                 if self.starters.is_empty() {
                     self.starters.push(lead);
@@ -223,7 +220,7 @@ mod tests {
         assert_eq!(Rules::NATIVE, Rules::of(std::env::consts::OS));
     }
 
-    /// The fold of a name made of `c` alone, as keys fold it.
+    /// Returns the fold of a name made of `c` alone as keys fold it.
     fn fold_of(rules: Rules, c: char) -> Vec<char> {
         let mut buf = [0; 4];
         let folded = crate::capability::path::fold(rules, OsStr::new(c.encode_utf8(&mut buf)));

@@ -1,9 +1,9 @@
-//! Xlib host, a window from `XCreateSimpleWindow` and a loop over its connection.
+//! Xlib host with a window from `XCreateSimpleWindow` and a loop over its connection.
 //!
 //! The loop polls the X connection and a socket. The scheduler writes a byte to
 //! the socket from any thread to wake the loop. Chromium parents its browser to
-//! the window through its own X connection, under XWayland in a Wayland
-//! session.
+//! the window through its own X connection (under XWayland in a Wayland
+//! session).
 
 use std::ffi::{CStr, c_int, c_uint};
 use std::io::{Read, Write};
@@ -21,14 +21,14 @@ use x11_dl::xlib;
 enum WindowEvent {
     /// The window manager asks to close the window.
     CloseRequested,
-    /// The window's size or place, new or not.
+    /// Window's size or place (new or not).
     Configured { width: i32, height: i32 },
     /// Any other event.
     Other,
 }
 
-/// Host window on an X connection of its own, used on the thread that opened
-/// it.
+/// Host window on an X connection of its own. Only the thread that opened it
+/// uses it.
 struct HostWindow {
     x: xlib::Xlib,
     display: *mut xlib::Display,
@@ -71,13 +71,14 @@ impl HostWindow {
         }
     }
 
-    /// Returns the X connection's descriptor, readable when events arrive.
+    /// Returns the X connection's descriptor. It turns readable when events
+    /// arrive.
     fn connection(&self) -> RawFd {
         // SAFETY: the display is open and this thread's
         unsafe { (self.x.XConnectionNumber)(self.display) }
     }
 
-    /// Returns the next event already received, without waiting.
+    /// Returns the next event already received without waiting.
     fn next_event(&self) -> Option<WindowEvent> {
         // SAFETY: the display is open and this thread's; each union field is
         // read only as the type the event's type names
@@ -112,7 +113,7 @@ impl HostWindow {
 impl HasWindowHandle for HostWindow {
     fn window_handle(&self) -> Result<WindowHandle<'_>, HandleError> {
         let raw = RawWindowHandle::Xlib(XlibWindowHandle::new(self.id));
-        // SAFETY: the window lives as long as self, which the host drops only
+        // SAFETY: the window lives as long as self; the host drops self only
         // after its browser has closed
         Ok(unsafe { WindowHandle::borrow_raw(raw) })
     }
@@ -185,7 +186,7 @@ pub fn run() {
         schedule.pump_if_due(&runtime);
     }
 
-    // The browser is gone, whatever closed it; the window goes first
+    // The browser is gone whatever closed it; the window goes first
     drop(window);
     runtime.shutdown();
 }

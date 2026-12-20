@@ -1,16 +1,19 @@
 //! Windows private device of the frame ring.
 //!
-//! D3D12's copy queue writes the slots, which keeps a frame's copy clear of the
-//! 3D work a host fills the GPU with. D3D11 makes the slots, the kind of texture
-//! CEF itself hands out and every host's import takes. Both devices live on CEF's
-//! UI thread, the one thread that paints.
+//! D3D12's copy queue writes the slots. That keeps a frame's copy clear of the
+//! 3D work a host fills the GPU with. D3D11 makes the slots as the kind of
+//! texture CEF itself hands out and every host's import takes. Both devices live
+//! on CEF's UI thread (the one thread that paints).
 
 use std::cell::{Cell, RefCell};
 use std::mem::{ManuallyDrop, transmute_copy};
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use std::rc::{Rc, Weak};
 
-use windows::Win32::Foundation::{CompareObjectHandles, HANDLE, HMODULE, LUID, WAIT_FAILED};
+use windows::Win32::Foundation::{
+    CompareObjectHandles, E_NOINTERFACE, E_NOTIMPL, E_OUTOFMEMORY, HANDLE, HMODULE, LUID,
+    WAIT_FAILED,
+};
 use windows::Win32::Graphics::Direct3D::{D3D_DRIVER_TYPE_UNKNOWN, D3D_FEATURE_LEVEL_11_0};
 use windows::Win32::Graphics::Direct3D11::{
     D3D11_BIND_RENDER_TARGET, D3D11_BIND_SHADER_RESOURCE, D3D11_CREATE_DEVICE_BGRA_SUPPORT,
@@ -37,22 +40,26 @@ use windows::Win32::Graphics::Dxgi::Common::{
     DXGI_FORMAT_R8G8B8A8_UNORM_SRGB, DXGI_FORMAT_UNKNOWN, DXGI_SAMPLE_DESC,
 };
 use windows::Win32::Graphics::Dxgi::{
-    CreateDXGIFactory1, DXGI_ADAPTER_FLAG_SOFTWARE, DXGI_GPU_PREFERENCE_HIGH_PERFORMANCE,
+    CreateDXGIFactory1, DXGI_ADAPTER_FLAG_SOFTWARE, DXGI_ERROR_DEVICE_HUNG,
+    DXGI_ERROR_DEVICE_REMOVED, DXGI_ERROR_DEVICE_RESET, DXGI_ERROR_DRIVER_INTERNAL_ERROR,
+    DXGI_ERROR_NOT_FOUND, DXGI_ERROR_UNSUPPORTED, DXGI_GPU_PREFERENCE_HIGH_PERFORMANCE,
     DXGI_SHARED_RESOURCE_READ, DXGI_SHARED_RESOURCE_WRITE, IDXGIAdapter1, IDXGIFactory4,
     IDXGIFactory6, IDXGIResource1,
 };
 use windows::Win32::System::Threading::{CreateEventW, WaitForSingleObject};
 use windows::core::{Interface, PCWSTR};
 
-use super::writer::{Copy, FrameDevice, OpensFrames};
+use super::error::{GpuFramesError, GpuFramesErrorKind};
+use super::fence::{CopyState, wait_for_copy};
+use super::writer::{CopyStep, FrameDevice, OpensFrames, assert_staged};
 use super::{GpuAdapter, GpuChoice, Shape};
 use crate::offscreen::frame::{PixelFrame, PixelRect, SharedTextureFrame, TextureFormat};
 
-/// Textures of CEF's a browser keeps open, more than its pool hands out at a
-/// steady size.
+/// Textures of CEF's a browser keeps open. That is more than its pool hands out
+/// at a steady size.
 const KEPT_OPEN: usize = 4;
 
-/// Windows names a GPU by its LUID, high and low.
+/// Windows GPU name as the high and low parts of its LUID.
 pub(super) type AdapterId = (i32, u32);
 
 /// Longest wait on the fence in milliseconds before the device's state is read
@@ -60,27 +67,42 @@ pub(super) type AdapterId = (i32, u32);
 const WAIT_SLICE: u32 = 100;
 
 thread_local! {
-    /// Device this thread's browsers share, alive while one of them is.
+    /// Device this thread's browsers share (alive while one of them is).
     static DEVICE: RefCell<Weak<Device>> = const { RefCell::new(Weak::new()) };
 }
 
+/// Returns the ring's error that `message` tells for a call that failed with
+/// `error`. The error's kind is the one its code names.
+fn failure(message: impl Into<String>, error: windows::core::Error) -> GpuFramesError {
+    let kind = match error.code() {
+        DXGI_ERROR_DEVICE_REMOVED
+        | DXGI_ERROR_DEVICE_RESET
+        | DXGI_ERROR_DEVICE_HUNG
+        | DXGI_ERROR_DRIVER_INTERNAL_ERROR => GpuFramesErrorKind::DeviceLost,
+        E_OUTOFMEMORY => GpuFramesErrorKind::OutOfMemory,
+        DXGI_ERROR_UNSUPPORTED | E_NOTIMPL | E_NOINTERFACE => GpuFramesErrorKind::Unsupported,
+        _ => GpuFramesErrorKind::Failed,
+    };
+    GpuFramesError::new(kind, message).caused_by(error)
+}
+
 /// Returns the adapter of `choice`.
-pub(super) fn adapter(choice: GpuChoice) -> Result<GpuAdapter, String> {
+pub(super) fn adapter(choice: GpuChoice) -> Result<GpuAdapter, GpuFramesError> {
     let chosen: IDXGIAdapter1 = match choice {
         GpuChoice::Adapter(adapter) => return Ok(adapter),
         GpuChoice::HighPerformance => {
             // SAFETY: CreateDXGIFactory1 takes no arguments
             let factory: IDXGIFactory6 =
-                unsafe { CreateDXGIFactory1() }.map_err(|e| format!("no DXGI factory: {e}"))?;
+                unsafe { CreateDXGIFactory1() }.map_err(|e| failure("no DXGI factory", e))?;
             // SAFETY: the call takes plain values
             unsafe { factory.EnumAdapterByGpuPreference(0, DXGI_GPU_PREFERENCE_HIGH_PERFORMANCE) }
-                .map_err(|e| format!("no adapter: {e}"))?
+                .map_err(|e| GpuFramesError::unsupported("no adapter").caused_by(e))?
         }
     };
     // SAFETY: GetDesc1 takes no arguments
-    let desc = unsafe { chosen.GetDesc1() }.map_err(|e| format!("no adapter description: {e}"))?;
+    let desc = unsafe { chosen.GetDesc1() }.map_err(|e| failure("no adapter description", e))?;
     if desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE.0 as u32 != 0 {
-        return Err("the only adapter is software".to_owned());
+        return Err(GpuFramesError::unsupported("the only adapter is software"));
     }
     Ok(GpuAdapter::from_luid(
         desc.AdapterLuid.HighPart,
@@ -94,8 +116,8 @@ pub(super) fn pin_switch(adapter: GpuAdapter) -> Option<(&'static str, String)> 
     Some(("use-adapter-luid", format!("{high},{low}")))
 }
 
-/// Returns the D3D11 format of `format`, typeless for a host to pick a UNORM
-/// or sRGB view.
+/// Returns `format` as a typeless D3D11 format that lets a host pick a UNORM or
+/// sRGB view.
 fn typeless(format: TextureFormat) -> DXGI_FORMAT {
     match format {
         TextureFormat::Rgba8 => DXGI_FORMAT_R8G8B8A8_TYPELESS,
@@ -103,7 +125,7 @@ fn typeless(format: TextureFormat) -> DXGI_FORMAT {
     }
 }
 
-/// Returns the plain format of `format`.
+/// Returns `format` as a plain DXGI format.
 fn plain(format: TextureFormat) -> DXGI_FORMAT {
     match format {
         TextureFormat::Rgba8 => DXGI_FORMAT_R8G8B8A8_UNORM,
@@ -128,12 +150,12 @@ fn same_family(format: DXGI_FORMAT, shape: Shape) -> bool {
     family.contains(&format)
 }
 
-/// Returns a D3D12 device on `adapter` of its own, where Windows offers one.
+/// Returns a D3D12 device of its own on `adapter` where Windows offers one.
 ///
-/// D3D12 otherwise gives a process one device per adapter, the host's too. The
-/// debug layer a host turns on later removes that device, which a dev build of
-/// a wgpu host does.
-fn own_device(adapter: &IDXGIAdapter1) -> Result<ID3D12Device, String> {
+/// D3D12 otherwise gives a process one device per adapter (the host's too). A
+/// debug layer a host turns on later removes that device. A dev build of a wgpu
+/// host turns one on.
+fn own_device(adapter: &IDXGIAdapter1) -> Result<ID3D12Device, GpuFramesError> {
     let mut device: Option<ID3D12Device> = None;
     let mut factory: Option<ID3D12DeviceFactory> = None;
     // SAFETY: each out-parameter lives through its call
@@ -143,14 +165,14 @@ fn own_device(adapter: &IDXGIAdapter1) -> Result<ID3D12Device, String> {
             Some(factory) => {
                 factory
                     .SetFlags(D3D12_DEVICE_FACTORY_FLAG_DISALLOW_STORING_NEW_DEVICE_AS_SINGLETON)
-                    .map_err(|e| format!("no device factory: {e}"))?;
+                    .map_err(|e| failure("no device factory", e))?;
                 factory.CreateDevice(adapter, D3D_FEATURE_LEVEL_11_0, &raw mut device)
             }
             None => D3D12CreateDevice(adapter, D3D_FEATURE_LEVEL_11_0, &raw mut device),
         }
     }
-    .map_err(|e| format!("no D3D12 device: {e}"))?;
-    device.ok_or_else(|| "no D3D12 device".to_owned())
+    .map_err(|e| failure("no D3D12 device", e))?;
+    device.ok_or_else(|| GpuFramesError::failed("no D3D12 device"))
 }
 
 /// Returns the bytes a row of `width` pixels takes in staging memory.
@@ -158,11 +180,11 @@ fn row_pitch(width: u32) -> u32 {
     (width * 4).next_multiple_of(D3D12_TEXTURE_DATA_PITCH_ALIGNMENT)
 }
 
-/// Returns a copy location of `texture`, borrowed for the copy.
+/// Returns a copy location of `texture` borrowed for the copy.
 fn location(texture: &ID3D12Resource) -> D3D12_TEXTURE_COPY_LOCATION {
     D3D12_TEXTURE_COPY_LOCATION {
-        // SAFETY: the location never drops the pointer, which the caller's
-        // texture outlives
+        // SAFETY: the location never drops the pointer; the caller's texture
+        // outlives it
         pResource: unsafe {
             transmute_copy::<ID3D12Resource, ManuallyDrop<Option<ID3D12Resource>>>(texture)
         },
@@ -195,7 +217,7 @@ pub(in crate::offscreen) struct Staging {
 /// Private device of this process's browsers. UI thread alone.
 pub(in crate::offscreen) struct Device {
     adapter: GpuAdapter,
-    /// Makes the slots
+    /// D3D11 device that makes the slots.
     maker: ID3D11Device,
     d3d12: ID3D12Device,
     queue: ID3D12CommandQueue,
@@ -204,11 +226,13 @@ pub(in crate::offscreen) struct Device {
     fence: ID3D12Fence,
     done: OwnedHandle,
     fence_value: Cell<u64>,
+    /// Whether it is out of use for good with its last copies set aside.
+    lost: Cell<bool>,
 }
 
 impl Device {
     /// Returns the device on `adapter` this thread's browsers share.
-    pub(super) fn shared(adapter: GpuAdapter) -> Result<Rc<Self>, String> {
+    pub(super) fn shared(adapter: GpuAdapter) -> Result<Rc<Self>, GpuFramesError> {
         DEVICE.with_borrow_mut(|device| {
             if let Some(device) = device.upgrade().filter(|device| !device.is_lost()) {
                 return Ok(device);
@@ -220,7 +244,7 @@ impl Device {
     }
 
     /// Opens the devices on `adapter`.
-    fn open_on(gpu: GpuAdapter) -> Result<Self, String> {
+    fn open_on(gpu: GpuAdapter) -> Result<Self, GpuFramesError> {
         let (high, low) = gpu.luid();
         let luid = LUID {
             HighPart: high,
@@ -230,10 +254,16 @@ impl Device {
         // live through it
         unsafe {
             let factory: IDXGIFactory4 =
-                CreateDXGIFactory1().map_err(|e| format!("no DXGI factory: {e}"))?;
-            let adapter: IDXGIAdapter1 = factory
-                .EnumAdapterByLuid(luid)
-                .map_err(|e| format!("no adapter {high},{low}: {e}"))?;
+                CreateDXGIFactory1().map_err(|e| failure("no DXGI factory", e))?;
+            let adapter: IDXGIAdapter1 = factory.EnumAdapterByLuid(luid).map_err(|e| {
+                let message = format!("no adapter {high},{low}");
+                // The GPU the application started on is gone
+                if e.code() == DXGI_ERROR_NOT_FOUND {
+                    GpuFramesError::device_lost(message).caused_by(e)
+                } else {
+                    failure(message, e)
+                }
+            })?;
 
             let mut maker = None;
             D3D11CreateDevice(
@@ -247,8 +277,9 @@ impl Device {
                 None,
                 None,
             )
-            .map_err(|e| format!("no D3D11 device: {e}"))?;
-            let maker: ID3D11Device = maker.ok_or("no D3D11 device")?;
+            .map_err(|e| failure("no D3D11 device", e))?;
+            let maker: ID3D11Device =
+                maker.ok_or_else(|| GpuFramesError::failed("no D3D11 device"))?;
 
             let d3d12 = own_device(&adapter)?;
 
@@ -258,19 +289,19 @@ impl Device {
             };
             let queue: ID3D12CommandQueue = d3d12
                 .CreateCommandQueue(&raw const desc)
-                .map_err(|e| format!("no copy queue: {e}"))?;
+                .map_err(|e| failure("no copy queue", e))?;
             let allocator: ID3D12CommandAllocator = d3d12
                 .CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_COPY)
-                .map_err(|e| format!("no command allocator: {e}"))?;
+                .map_err(|e| failure("no command allocator", e))?;
             let list: ID3D12GraphicsCommandList = d3d12
                 .CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_COPY, &allocator, None)
-                .map_err(|e| format!("no command list: {e}"))?;
-            list.Close().map_err(|e| format!("no command list: {e}"))?;
+                .map_err(|e| failure("no command list", e))?;
+            list.Close().map_err(|e| failure("no command list", e))?;
             let fence: ID3D12Fence = d3d12
                 .CreateFence(0, D3D12_FENCE_FLAG_NONE)
-                .map_err(|e| format!("no fence: {e}"))?;
+                .map_err(|e| failure("no fence", e))?;
             let done = CreateEventW(None, false, false, PCWSTR::null())
-                .map_err(|e| format!("no event: {e}"))?;
+                .map_err(|e| failure("no event", e))?;
             Ok(Self {
                 adapter: gpu,
                 maker,
@@ -281,72 +312,134 @@ impl Device {
                 fence,
                 done: OwnedHandle::from_raw_handle(done.0),
                 fence_value: Cell::new(0),
+                lost: Cell::new(false),
             })
         }
     }
 
     /// Opens the texture behind `handle` for reading or writing.
-    fn open_texture(&self, handle: HANDLE) -> Result<ID3D12Resource, String> {
+    fn open_texture(&self, handle: HANDLE) -> Result<ID3D12Resource, GpuFramesError> {
         let mut texture: Option<ID3D12Resource> = None;
         // SAFETY: handle is a live NT handle of a shared texture
         unsafe { self.d3d12.OpenSharedHandle(handle, &raw mut texture) }
-            .map_err(|e| format!("a texture does not open on Kurogane's device: {e}"))?;
-        texture.ok_or_else(|| "a texture opened as nothing".to_owned())
+            .map_err(|e| failure("a texture does not open on Kurogane's device", e))?;
+        texture.ok_or_else(|| GpuFramesError::failed("a texture opened as nothing"))
     }
 
-    /// Waits for the fence to reach `value`, reading the device's state while
-    /// it does not.
-    fn wait(&self, value: u64) -> Result<(), String> {
-        loop {
-            // SAFETY: neither call takes anything that can dangle; done is the
-            // event this device owns
-            unsafe {
-                let reached = self.fence.GetCompletedValue();
-                // A removed device reads as every bit set
-                if reached != u64::MAX && reached >= value {
-                    return Ok(());
-                }
-                self.d3d12
-                    .GetDeviceRemovedReason()
-                    .map_err(|e| format!("the private device is lost: {e}"))?;
-                if WaitForSingleObject(HANDLE(self.done.as_raw_handle()), WAIT_SLICE) == WAIT_FAILED
-                {
-                    return Err("the fence's event cannot be waited on".to_owned());
-                }
+    /// Returns where the copies up to fence `value` stand.
+    fn copy_state(&self, value: u64) -> CopyState {
+        // SAFETY: neither call takes anything that can dangle
+        unsafe {
+            let reached = self.fence.GetCompletedValue();
+            // A removed device reads as every bit set
+            if reached != u64::MAX && reached >= value {
+                return CopyState::Done;
+            }
+            match self.d3d12.GetDeviceRemovedReason() {
+                Ok(()) => CopyState::Running,
+                Err(e) => CopyState::Lost(
+                    GpuFramesError::device_lost("the private device is lost").caused_by(e),
+                ),
             }
         }
+    }
+
+    /// Waits for the copies up to fence `value`. The wait is on the fence's
+    /// event while `event` holds and the event can be waited on.
+    fn wait(&self, value: u64, event: bool) -> Result<(), GpuFramesError> {
+        let done = HANDLE(self.done.as_raw_handle());
+        wait_for_copy(
+            || {
+                if !event {
+                    return None;
+                }
+                let state = self.copy_state(value);
+                if state == CopyState::Running {
+                    // SAFETY: done is the event this device owns
+                    let waited = unsafe { WaitForSingleObject(done, WAIT_SLICE) };
+                    if waited == WAIT_FAILED {
+                        return None;
+                    }
+                }
+                Some(state)
+            },
+            || self.copy_state(value),
+        )
+    }
+
+    /// Waits for the copies just submitted up to fence `value`. Copies whose
+    /// end cannot be learned are set aside.
+    fn finish(&self, value: u64, copies: &[CopyStep<'_, Self>]) -> Result<(), GpuFramesError> {
+        // SAFETY: the fence is this device's
+        if let Err(e) = unsafe { self.queue.Signal(&self.fence, value) } {
+            if !self.is_lost() {
+                self.set_aside(copies);
+            }
+            return Err(failure("no fence signal", e));
+        }
+        // SAFETY: done is the event this device owns
+        let event = unsafe {
+            self.fence
+                .SetEventOnCompletion(value, HANDLE(self.done.as_raw_handle()))
+        };
+        self.wait(value, event.is_ok())
+    }
+
+    /// Keeps what `copies` and this device's queue touch for the process's life
+    /// and takes the device out of use. The copies may still run.
+    fn set_aside(&self, copies: &[CopyStep<'_, Self>]) {
+        self.lost.set(true);
+        for copy in copies {
+            let (from, to) = match copy {
+                CopyStep::Frame { from, to, .. }
+                | CopyStep::Layer { from, to, .. }
+                | CopyStep::Popup { from, to, .. } => {
+                    (ID3D12Resource::clone(from), ID3D12Resource::clone(to))
+                }
+                CopyStep::Staged { from, to, .. } => {
+                    (from.buffer.clone(), ID3D12Resource::clone(to))
+                }
+            };
+            std::mem::forget(from);
+            std::mem::forget(to);
+        }
+        std::mem::forget(self.allocator.clone());
+        std::mem::forget(self.list.clone());
+        std::mem::forget(self.queue.clone());
+        std::mem::forget(self.fence.clone());
     }
 
     /// Records one of the frame's copies.
     ///
     /// # Safety
     ///
-    /// The list is open and every resource of `copy` lives until the wait ends.
-    unsafe fn record(&self, copy: &Copy<'_, Self>) {
+    /// The list must be open. Every resource of `copy` must live until the wait
+    /// ends.
+    unsafe fn record(&self, copy: &CopyStep<'_, Self>) {
         let (target, x, y, source, area) = match copy {
-            Copy::Frame { from, to, region } => {
+            CopyStep::Frame { from, to, region } => {
                 (location(to), region.x, region.y, location(from), *region)
             }
-            Copy::Layer {
+            CopyStep::Layer {
                 from,
                 to,
                 width,
                 height,
             } => (location(to), 0, 0, location(from), origin(*width, *height)),
-            Copy::Popup { from, to, place } => (
+            CopyStep::Popup { from, to, place } => (
                 location(to),
                 place.x,
                 place.y,
                 location(from),
                 origin(place.width, place.height),
             ),
-            Copy::Staged { from, to, region } => {
+            CopyStep::Staged { from, to, region } => {
                 (location(to), region.x, region.y, footprint(from), *region)
             }
         };
         let area = boxed(area);
         // SAFETY: the caller's promise; the locations and the box live through
-        // the call, borrowed from resources the copy holds
+        // the call and borrow from resources the copy holds
         unsafe {
             self.list.CopyTextureRegion(
                 &raw const target,
@@ -370,11 +463,11 @@ fn origin(width: u32, height: u32) -> PixelRect {
     }
 }
 
-/// Returns a copy location of `staging`, borrowed for the copy.
+/// Returns a copy location of `staging` borrowed for the copy.
 fn footprint(staging: &Staging) -> D3D12_TEXTURE_COPY_LOCATION {
     D3D12_TEXTURE_COPY_LOCATION {
-        // SAFETY: the location never drops the pointer, which the caller's
-        // staging memory outlives
+        // SAFETY: the location never drops the pointer; the caller's staging
+        // memory outlives it
         pResource: unsafe {
             transmute_copy::<ID3D12Resource, ManuallyDrop<Option<ID3D12Resource>>>(&staging.buffer)
         },
@@ -401,7 +494,7 @@ impl FrameDevice for Device {
     type Kept = Vec<Kept>;
     type Staging = Staging;
 
-    fn make_slot(&self, shape: Shape) -> Result<(OwnedHandle, ID3D12Resource), String> {
+    fn make_slot(&self, shape: Shape) -> Result<(OwnedHandle, ID3D12Resource), GpuFramesError> {
         let desc = D3D11_TEXTURE2D_DESC {
             Width: shape.width,
             Height: shape.height,
@@ -419,25 +512,25 @@ impl FrameDevice for Device {
                 as u32,
         };
         let mut texture = None;
-        // SAFETY: desc and texture live through the call, which reads no data
+        // SAFETY: desc and texture live through the call; it reads no data
         unsafe {
             self.maker
                 .CreateTexture2D(&raw const desc, None, Some(&raw mut texture))
         }
-        .map_err(|e| format!("no slot of {}x{}: {e}", shape.width, shape.height))?;
-        let texture = texture.ok_or("no slot")?;
-        let resource: IDXGIResource1 = texture.cast().map_err(|e| format!("no slot: {e}"))?;
+        .map_err(|e| failure(format!("no slot of {}x{}", shape.width, shape.height), e))?;
+        let texture = texture.ok_or_else(|| GpuFramesError::failed("no slot"))?;
+        let resource: IDXGIResource1 = texture.cast().map_err(|e| failure("no slot", e))?;
         let access = DXGI_SHARED_RESOURCE_READ.0 | DXGI_SHARED_RESOURCE_WRITE.0;
         // SAFETY: a null name makes the handle unnamed; the texture is shareable
         let handle = unsafe { resource.CreateSharedHandle(None, access, PCWSTR::null()) }
-            .map_err(|e| format!("no handle of a slot: {e}"))?;
+            .map_err(|e| failure("no handle of a slot", e))?;
         let opened = self.open_texture(handle);
         // SAFETY: CreateSharedHandle gave this handle to the caller alone
         let handle = unsafe { OwnedHandle::from_raw_handle(handle.0) };
         Ok((handle, opened?))
     }
 
-    fn make_layer(&self, shape: Shape) -> Result<ID3D12Resource, String> {
+    fn make_layer(&self, shape: Shape) -> Result<ID3D12Resource, GpuFramesError> {
         let heap = D3D12_HEAP_PROPERTIES {
             Type: D3D12_HEAP_TYPE_DEFAULT,
             ..Default::default()
@@ -469,11 +562,11 @@ impl FrameDevice for Device {
                 &raw mut layer,
             )
         }
-        .map_err(|e| format!("no popup layer: {e}"))?;
-        layer.ok_or_else(|| "no popup layer".to_owned())
+        .map_err(|e| failure("no popup layer", e))?;
+        layer.ok_or_else(|| GpuFramesError::failed("no popup layer"))
     }
 
-    fn make_staging(&self, shape: Shape) -> Result<Staging, String> {
+    fn make_staging(&self, shape: Shape) -> Result<Staging, GpuFramesError> {
         let heap = D3D12_HEAP_PROPERTIES {
             Type: D3D12_HEAP_TYPE_UPLOAD,
             ..Default::default()
@@ -505,12 +598,12 @@ impl FrameDevice for Device {
                 &raw mut buffer,
             )
         }
-        .map_err(|e| format!("no staging memory: {e}"))?;
-        let buffer = buffer.ok_or("no staging memory")?;
+        .map_err(|e| failure("no staging memory", e))?;
+        let buffer = buffer.ok_or_else(|| GpuFramesError::failed("no staging memory"))?;
         let mut mapped = std::ptr::null_mut();
         // SAFETY: an upload buffer maps whole and stays mapped for its life
         unsafe { buffer.Map(0, None, Some(&raw mut mapped)) }
-            .map_err(|e| format!("no staging map: {e}"))?;
+            .map_err(|e| failure("no staging map", e))?;
         Ok(Staging {
             buffer,
             mapped: mapped.cast(),
@@ -519,14 +612,16 @@ impl FrameDevice for Device {
     }
 
     fn stage(&self, staging: &mut Staging, frame: &PixelFrame<'_>, region: PixelRect) {
+        assert_staged(staging.shape, frame, region);
         let pitch = row_pitch(staging.shape.width) as usize;
         let stride = frame.stride();
         let row_bytes = region.width as usize * 4;
         for row in region.y as usize..(region.y + region.height) as usize {
             let start = row * stride + region.x as usize * 4;
             let from = &frame.bytes()[start..start + row_bytes];
-            // SAFETY: the mapping holds pitch bytes for each row of the shape,
-            // whose region lies inside it; no copy runs while this writes
+            // SAFETY: the mapping holds pitch bytes for each row of its shape;
+            // assert_staged holds the region inside that shape and no copy runs
+            // while this writes
             unsafe {
                 let to = staging.mapped.add(row * pitch + region.x as usize * 4);
                 std::ptr::copy_nonoverlapping(from.as_ptr(), to, row_bytes);
@@ -534,52 +629,52 @@ impl FrameDevice for Device {
         }
     }
 
-    fn run(&self, copies: &[Copy<'_, Self>]) -> Result<(), String> {
+    fn run(&self, copies: &[CopyStep<'_, Self>]) -> Result<(), GpuFramesError> {
         if copies.is_empty() {
             return Ok(());
         }
+        if self.lost.get() {
+            return Err(GpuFramesError::device_lost(
+                "the private device is out of use",
+            ));
+        }
         let value = self.fence_value.get() + 1;
         self.fence_value.set(value);
-        // SAFETY: the wait below ends the allocator's last use, which leaves no
-        // list running at each reset; the copies' resources outlive the wait
+        // SAFETY: a run ends once its list has finished, the device is removed
+        // or the device is out of use with its copies set aside; no list runs
+        // at a reset and the copies' resources outlive the wait
         unsafe {
             self.allocator
                 .Reset()
-                .map_err(|e| format!("no allocator reset: {e}"))?;
+                .map_err(|e| failure("no allocator reset", e))?;
             self.list
                 .Reset(&self.allocator, None)
-                .map_err(|e| format!("no list reset: {e}"))?;
+                .map_err(|e| failure("no list reset", e))?;
             for copy in copies {
                 self.record(copy);
             }
-            self.list
-                .Close()
-                .map_err(|e| format!("no list close: {e}"))?;
-            let list: ID3D12CommandList = self.list.cast().map_err(|e| format!("no list: {e}"))?;
+            self.list.Close().map_err(|e| failure("no list close", e))?;
+            let list: ID3D12CommandList = self.list.cast().map_err(|e| failure("no list", e))?;
             self.queue.ExecuteCommandLists(&[Some(list)]);
-            self.queue
-                .Signal(&self.fence, value)
-                .map_err(|e| format!("no signal: {e}"))?;
-            self.fence
-                .SetEventOnCompletion(value, HANDLE(self.done.as_raw_handle()))
-                .map_err(|e| format!("no fence event: {e}"))?;
         }
-        self.wait(value)
+        self.finish(value, copies)
     }
 
     fn is_lost(&self) -> bool {
         // SAFETY: GetDeviceRemovedReason takes no arguments
-        unsafe { self.d3d12.GetDeviceRemovedReason() }.is_err()
+        self.lost.get() || unsafe { self.d3d12.GetDeviceRemovedReason() }.is_err()
     }
 
-    fn reopen(&self) -> Result<Rc<Self>, String> {
+    fn reopen(&self) -> Result<Rc<Self>, GpuFramesError> {
+        // Make the shared lookup open a new device rather than hand this one back
+        self.lost.set(true);
         Self::shared(self.adapter)
     }
 }
 
-/// CEF's texture, kept open between frames.
+/// CEF's texture kept open between frames.
 pub(in crate::offscreen) struct Kept {
-    /// Keeps the texture's kernel object from being reused for another
+    /// Handle that keeps the texture's kernel object from reuse for another.
     handle: OwnedHandle,
     resource: ID3D12Resource,
 }
@@ -590,7 +685,7 @@ impl OpensFrames for Device {
         kept: &mut Vec<Kept>,
         frame: &SharedTextureFrame<'_>,
         shape: Shape,
-    ) -> Result<ID3D12Resource, String> {
+    ) -> Result<ID3D12Resource, GpuFramesError> {
         let handle = frame.handle();
         let raw = HANDLE(handle.as_raw_handle());
         let found = kept.iter().find(|kept| {
@@ -605,18 +700,29 @@ impl OpensFrames for Device {
         let resource = self.open_texture(raw)?;
         // SAFETY: GetDesc takes no arguments
         let desc = unsafe { resource.GetDesc() };
-        if desc.Width != u64::from(shape.width)
+        // The copy reads one plain 2D image of the frame's size
+        if desc.Dimension != D3D12_RESOURCE_DIMENSION_TEXTURE2D
+            || desc.Width != u64::from(shape.width)
             || desc.Height != shape.height
+            || desc.DepthOrArraySize != 1
+            || desc.MipLevels != 1
+            || desc.SampleDesc.Count != 1
             || !same_family(desc.Format, shape)
         {
-            return Err(format!(
-                "CEF's texture is {}x{}, its frame {}x{}",
-                desc.Width, desc.Height, shape.width, shape.height
-            ));
+            return Err(GpuFramesError::unsupported(format!(
+                "CEF's texture is {}x{} with {} layers, {} mips and {} samples, its frame {}x{}",
+                desc.Width,
+                desc.Height,
+                desc.DepthOrArraySize,
+                desc.MipLevels,
+                desc.SampleDesc.Count,
+                shape.width,
+                shape.height
+            )));
         }
         let handle = handle
             .try_clone_to_owned()
-            .map_err(|e| format!("no handle of CEF's texture: {e}"))?;
+            .map_err(|e| GpuFramesError::failed("no handle of CEF's texture").caused_by(e))?;
         if kept.len() == KEPT_OPEN {
             kept.remove(0);
         }

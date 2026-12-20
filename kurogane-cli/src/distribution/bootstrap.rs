@@ -8,8 +8,8 @@
 //!
 //! Two rules follow from CEF's loader and shape every layout here:
 //!
-//! - The client library is looked up beside the bootstrap, never on a search
-//!   path.
+//! - The client library is looked up beside the bootstrap and never on a
+//!   search path.
 //! - `chrome_elf.dll` must resolve to the bootstrap's own directory. The
 //!   whole Chromium runtime sits there too.
 //!
@@ -18,7 +18,7 @@
 
 use std::path::{Path, PathBuf};
 
-/// CEF's sandbox bootstraps, one per Windows subsystem.
+/// CEF's sandbox bootstraps (one per Windows subsystem).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Bootstrap {
     /// `bootstrap.exe` without a console for a packaged application.
@@ -55,8 +55,9 @@ pub fn client_library_path(bootstrap: &Path) -> PathBuf {
     bootstrap.with_extension("dll")
 }
 
-/// Stages a CEF runtime beside a bootstrap and marks the directory as a
-/// bundle's, which runs that runtime and the resources staged with it.
+/// Stages the CEF runtime at `cef_root` beside a bootstrap in `dst` and marks
+/// `dst` as a bundle's. The bundle runs that runtime and the resources staged
+/// with it.
 ///
 /// The bootstrap resolves `chrome_elf.dll` in its own directory and refuses
 /// to start when it finds it anywhere else. A development run needs the
@@ -91,7 +92,7 @@ mod tests {
 
     #[test]
     fn only_the_last_extension_is_replaced() {
-        // CEF removes one extension, so a dotted name keeps the rest
+        // CEF removes one extension; a dotted name keeps the rest
         assert_eq!(
             client_library_path(Path::new("my.app.exe")),
             Path::new("my.app.dll")

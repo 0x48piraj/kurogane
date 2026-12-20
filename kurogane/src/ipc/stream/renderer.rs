@@ -1,7 +1,7 @@
 //! Renderer-side stream subsystem dispatch.
 //!
 //! Handles the browser's opened, data, end and error stream messages.
-//! Messages reach only streams the addressed frame opened, through the
+//! Messages reach only streams the addressed frame opened through the
 //! callbacks bound at the open. The browser answers an open before it sends
 //! anything else of the stream. A stream still opening receives nothing but
 //! that answer.
@@ -16,7 +16,7 @@ use crate::ipc::renderer_state::with_state;
 use crate::ipc::utils::{array_buffer, rejection};
 use crate::ipc::FrameId;
 
-/// Handle a stream message arriving from the browser (renderer-side dispatch).
+/// Handles a stream message from the browser on the renderer side.
 pub fn handle_stream_renderer(
     addressed: &FrameId,
     envelope: &Envelope,
@@ -36,8 +36,9 @@ pub fn handle_stream_renderer(
     }
 }
 
-/// `STREAM_BROWSER_OPENED` reports that the handler accepted the open. The
-/// stream's callbacks become live and `openStream` resolves with its id.
+/// Makes the stream's callbacks live on `STREAM_BROWSER_OPENED` and resolves
+/// `openStream` with its id. The message reports that the handler accepted
+/// the open.
 fn on_opened(id: i32, addressed: &FrameId) -> bool {
     let opened = with_state(|state| state.stream_opened(id, addressed));
     let Some((context, promise)) = opened else {
@@ -56,8 +57,8 @@ fn on_opened(id: i32, addressed: &FrameId) -> bool {
     true
 }
 
-/// `STREAM_BROWSER_DATA` for an open stream. A chunk for a stream still
-/// opening is dropped.
+/// Delivers `STREAM_BROWSER_DATA` to an open stream. A chunk for a stream
+/// still opening is dropped.
 fn on_data(id: i32, addressed: &FrameId, payload: &[u8], filled: Option<V8BackingStore>) -> bool {
     let target = with_state(|state| state.stream_data(id, addressed));
     let Some((context, callback)) = target else {
@@ -83,7 +84,7 @@ fn on_data(id: i32, addressed: &FrameId, payload: &[u8], filled: Option<V8Backin
     true
 }
 
-/// `STREAM_BROWSER_END` ends an open stream. An END for a stream still
+/// Ends an open stream on `STREAM_BROWSER_END`. An END for a stream still
 /// opening is dropped and leaves its open pending.
 fn on_end(id: i32, addressed: &FrameId, payload: &[u8]) -> bool {
     let ended = with_state(|state| state.stream_end(id, addressed));
@@ -101,8 +102,8 @@ fn on_end(id: i32, addressed: &FrameId, payload: &[u8]) -> bool {
     true
 }
 
-/// `STREAM_BROWSER_ERROR` rejects an open the browser refused, or fails an
-/// open stream.
+/// Rejects an open the browser refused or fails an open stream on
+/// `STREAM_BROWSER_ERROR`.
 fn on_error(id: i32, addressed: &FrameId, payload: &[u8]) -> bool {
     let (code, message) = decode_error_payload(payload);
 

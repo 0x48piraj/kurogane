@@ -10,9 +10,9 @@ use crate::ipc::renderer_state::with_state;
 use crate::ipc::utils::{array_buffer, rejection};
 use crate::ipc::FrameId;
 
-/// Handle an RPC response arriving from the browser (renderer-side dispatch).
+/// Handles an RPC response from the browser on the renderer side.
 ///
-/// Settles the promise only for the context that asked, in the frame the
+/// Settles the promise only for the context that asked in the frame the
 /// browser addressed; any other answer is dropped.
 pub fn handle_rpc_renderer(
     addressed: &FrameId,
@@ -77,7 +77,7 @@ pub(crate) fn settle_answers<'p>(
     }
 }
 
-/// Resolves or rejects `promise` with an answer, inside its entered context.
+/// Resolves or rejects `promise` with an answer inside its entered context.
 fn settle(promise: &V8Value, envelope: &Envelope, payload: &[u8], filled: Option<V8BackingStore>) {
     match (envelope.opcode, envelope.payload_kind) {
         (RPC_RESOLVE, PAYLOAD_BINARY) => match array_buffer(payload, filled) {

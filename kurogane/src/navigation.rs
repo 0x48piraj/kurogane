@@ -1,4 +1,4 @@
-//! What happens when a page navigates the window it is in.
+//! Decides what happens when a page navigates the window it is in.
 //!
 //! A navigation is a link, a `location` assignment, a form or a redirect on
 //! the way.
@@ -21,7 +21,7 @@ use crate::acl::Origin;
 use crate::destination::{Outcome, document_origin, external_or_refused};
 use crate::runtime::AppHandle;
 
-/// A page's navigation of the window it is in, passed to
+/// Page's navigation of the window it is in for
 /// [`App::on_navigation`](crate::App::on_navigation).
 #[derive(Debug, Clone)]
 pub struct NavigationRequest {
@@ -33,7 +33,7 @@ pub struct NavigationRequest {
 }
 
 impl NavigationRequest {
-    /// The navigation of a window showing `from_url` to `url`.
+    /// Navigation of a window showing `from_url` to `url`.
     pub(crate) fn new(url: String, from_url: &str, user_gesture: bool, is_redirect: bool) -> Self {
         let from_origin = Origin::from_url(from_url);
         let origin = document_origin(&url, &from_origin);
@@ -46,22 +46,22 @@ impl NavigationRequest {
         }
     }
 
-    /// The URL the window would load.
+    /// URL the window would load.
     pub fn url(&self) -> &str {
         &self.url
     }
 
-    /// The origin of the document the window would show.
+    /// Origin of the document the window would show.
     pub fn origin(&self) -> &Origin {
         &self.origin
     }
 
-    /// The origin of the document the window shows now.
+    /// Origin of the document the window shows now.
     pub fn from_origin(&self) -> &Origin {
         &self.from_origin
     }
 
-    /// Whether the user asked, by clicking a link or a button, rather than a
+    /// Whether the user asked by clicking a link or a button rather than a
     /// script on its own.
     pub fn user_gesture(&self) -> bool {
         self.user_gesture
@@ -74,7 +74,7 @@ impl NavigationRequest {
     }
 }
 
-/// The answer of [`App::on_navigation`](crate::App::on_navigation).
+/// Answer of [`App::on_navigation`](crate::App::on_navigation).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 #[non_exhaustive]
 pub enum NavigationDecision {
@@ -84,23 +84,23 @@ pub enum NavigationDecision {
     #[default]
     Default,
 
-    /// Loads the page and lets its origin into this window from now on.
-    /// The page reaches only the commands and events that
+    /// The window loads the page and lets its origin in from now on. The
+    /// page reaches only the commands and events that
     /// [`App::permit`](crate::App::permit) and its kin grant its origin.
     Allow,
 
-    /// Refuses the navigation; the window stays on its page.
+    /// The navigation is refused; the window stays on its page.
     Deny,
 
-    /// Opens the URL in the system's default browser instead. The window
+    /// The system's default browser opens the URL instead. The window
     /// stays on its page. Only an `http` or `https` link the user clicked
     /// goes there; any other navigation is refused.
     OpenExternal,
 }
 
-/// Asks the application's hook, then applies its answer for a window that
-/// does or does not already admit the request's origin. Runs on CEF's UI
-/// thread inside `OnBeforeBrowse`, with no lock held. A hook that panics
+/// Returns the outcome the application's hook gives `request` in a window
+/// that does or does not already admit its origin. Runs on CEF's UI
+/// thread inside `OnBeforeBrowse` with no lock held. A hook that panics
 /// refuses the navigation.
 pub(crate) fn decide(app: &AppHandle, request: &NavigationRequest, admitted: bool) -> Outcome {
     let decision = match app
@@ -125,8 +125,8 @@ pub(crate) fn decide(app: &AppHandle, request: &NavigationRequest, admitted: boo
     outcome
 }
 
-/// The outcome of `decision` for `request` in a window that does or does
-/// not already admit its origin.
+/// Returns the outcome of `decision` for `request` in a window that does or
+/// does not already admit its origin.
 fn resolve(decision: NavigationDecision, request: &NavigationRequest, admitted: bool) -> Outcome {
     match decision {
         NavigationDecision::Default if admitted => Outcome::Open,

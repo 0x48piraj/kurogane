@@ -1,17 +1,16 @@
-//! Winit and Kurogane in Views mode, pumped when Chromium asks.
+//! Winit and Kurogane in Views mode pumped when Chromium asks.
 //!
 //! Chromium owns the native window via the Views framework.
 //! The host application owns the outer winit event loop.
 //!
-//! Unlike polling-based integrations, this example uses
-//! App::scheduler() so Chromium tells the event loop when
-//! it next needs a pump.
+//! App::scheduler() lets Chromium tell the event loop when it
+//! next needs a pump instead of the loop polling.
 //!
 //! Each request becomes a deadline. The loop pumps at the
-//! earliest one and never waits more than 33 ms between pumps,
+//! earliest one and never waits more than 33 ms between pumps
 //! as CEF's cefclient does.
 //!
-//! KUROGANE_PUMP_STATS=1 prints how often it pumps, once a second.
+//! KUROGANE_PUMP_STATS=1 prints the pump rate every second.
 
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
@@ -21,14 +20,14 @@ use kurogane::{App, PumpRequest};
 use winit::application::ApplicationHandler;
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy};
 
-/// The longest the loop waits between pumps (cefclient's kMaxTimerDelay).
+/// Longest wait between pumps (cefclient's kMaxTimerDelay).
 /// CEF does not promise to ask again after every pump.
 const MAX_PUMP_DELAY: Duration = Duration::from_millis(1000 / 30);
 
 struct ViewsDriver {
     handle: kurogane::AppInstance,
-    /// The earliest deadline CEF asked for, never later than MAX_PUMP_DELAY
-    /// after the last pump
+    /// Earliest deadline CEF asked for. It is never later than MAX_PUMP_DELAY
+    /// after the last pump.
     next_pump: Instant,
     stats: Option<PumpStats>,
 }
@@ -37,9 +36,9 @@ impl ApplicationHandler<Instant> for ViewsDriver {
     fn resumed(&mut self, _: &ActiveEventLoop) {}
 
     fn user_event(&mut self, _: &ActiveEventLoop, deadline: Instant) {
-        // Keep the earliest: pumping early is harmless, pumping late stalls
-        // Chromium. Replacing it, as CEF's header describes, could push back
-        // a request to pump now that has not been served yet
+        // Keep the earliest; pumping early is harmless and pumping late stalls
+        // Chromium. Replacing it as CEF's header describes could push back a
+        // request to pump now that has not been served yet
         self.next_pump = self.next_pump.min(deadline);
     }
 
@@ -73,7 +72,7 @@ impl ApplicationHandler<Instant> for ViewsDriver {
     }
 }
 
-/// Pumps per second and the longest gap between two, for KUROGANE_PUMP_STATS
+/// Pumps per second and the longest gap between two for KUROGANE_PUMP_STATS.
 struct PumpStats {
     since: Instant,
     last: Instant,
@@ -111,8 +110,8 @@ impl PumpStats {
 
 fn main() {
     kurogane_suite::logging();
-    // Kurogane starts before winit: on macOS it installs the NSApplication
-    // subclass CEF needs, which must happen before winit creates the
+    // Kurogane starts before winit. On macOS it installs the NSApplication
+    // subclass CEF needs; that must happen before winit creates the
     // application. The scheduler wakes the event loop once it exists
     let wake: Arc<OnceLock<EventLoopProxy<Instant>>> = Arc::default();
 
@@ -148,7 +147,7 @@ fn main() {
     let stats = std::env::var("KUROGANE_PUMP_STATS").as_deref() == Ok("1");
     let mut app = ViewsDriver {
         handle,
-        // At once: requests made before the proxy was set went nowhere
+        // At once since requests made before the proxy was set went nowhere
         next_pump: now,
         stats: stats.then(|| PumpStats::new(now)),
     };

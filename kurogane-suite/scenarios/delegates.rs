@@ -1,3 +1,8 @@
+//! Browser and renderer delegates that print each call CEF makes to them.
+//!
+//! Every new JavaScript context calls the `ping` command. The reply shows in
+//! the page's console.
+
 use kurogane::App;
 use kurogane::tanso::*;
 

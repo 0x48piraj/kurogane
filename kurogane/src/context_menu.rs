@@ -5,7 +5,7 @@
 //! Print, Cast, View page source and Inspect on the page; a link's "Open in
 //! new tab, new window, incognito window"; an image's "Search image with
 //! Google"; a text field's "Import passwords" and spell-check settings.
-//! Chrome runs those items itself, past Kurogane's command policy
+//! Chrome runs those items itself past Kurogane's command policy
 //! (`crate::chrome_commands`). "View page source" and "Import passwords"
 //! open a whole Chromium browser with an address bar in the application's
 //! profile. "Cast" looks for devices on the network. The Google items hand
@@ -38,7 +38,7 @@ use crate::chrome_commands::{self, ChromeCommand};
 use crate::ipc::FrameId;
 use crate::runtime::AppHandle;
 
-/// One of Kurogane's items, which runs a command of Chromium's.
+/// Kurogane item that runs a command of Chromium's.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum StandardItem {
@@ -54,19 +54,19 @@ pub enum StandardItem {
     /// Chromium's suggestions for the misspelled word right-clicked; nothing
     /// elsewhere.
     SpellingSuggestions,
-    /// Adds the misspelled word right-clicked to the dictionary; nothing
-    /// elsewhere.
+    /// Chromium's item adding the misspelled word right-clicked to the
+    /// dictionary; nothing elsewhere.
     AddToDictionary,
     Back,
     Forward,
     Reload,
     Print,
-    /// DevTools, inspecting the element right-clicked.
+    /// DevTools inspecting the element right-clicked.
     Inspect,
 }
 
 impl StandardItem {
-    /// The command it runs, as
+    /// Returns the command it runs as
     /// [`App::on_chrome_command`](crate::App::on_chrome_command) is asked
     /// about it; none for the spelling items.
     fn command(self) -> Option<ChromeCommand> {
@@ -88,42 +88,42 @@ impl StandardItem {
     }
 }
 
-/// An item of a [`ContextMenu`].
+/// Item of a [`ContextMenu`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum MenuItem {
     /// One of Kurogane's items.
     Standard(StandardItem),
-    /// An item of the application's, which reports its choice to
+    /// An item of the application's that reports its choice to
     /// [`App::on_context_menu_command`](crate::App::on_context_menu_command).
     App(AppItem),
     /// A submenu.
     Submenu(Submenu),
-    /// A line between groups of items. One at an edge of a menu, or next
-    /// to another, is not shown.
+    /// A line between groups of items. One at an edge of a menu or next to
+    /// another is not shown.
     Separator,
 }
 
 impl MenuItem {
-    /// An item of the application's. Choosing it calls
+    /// Item of the application's. Choosing it calls
     /// [`App::on_context_menu_command`](crate::App::on_context_menu_command)
     /// with `id`.
     ///
     /// In a window's menu an `&` in `label` marks the letter that chooses
     /// it from the keyboard and `&&` shows an `&`. An embedded browser's
-    /// menu, which CEF draws, takes every `&` out of a label. There a typed
+    /// menu (CEF draws it) takes every `&` out of a label. There a typed
     /// letter chooses the item whose label begins with it. A label cannot
     /// show an `&`.
     pub fn new(id: impl Into<String>, label: impl Into<String>) -> Self {
         MenuItem::App(AppItem::new(id, label))
     }
 
-    /// A line between groups of items.
+    /// Line between groups of items.
     pub fn separator() -> Self {
         MenuItem::Separator
     }
 
-    /// A submenu of `items`, under `label`.
+    /// Submenu of `items` under `label`.
     pub fn submenu(label: impl Into<String>, items: impl IntoIterator<Item = MenuItem>) -> Self {
         MenuItem::Submenu(Submenu::new(label, items))
     }
@@ -147,7 +147,7 @@ impl From<Submenu> for MenuItem {
     }
 }
 
-/// An item of the application's in a [`ContextMenu`].
+/// Item of the application's in a [`ContextMenu`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AppItem {
     id: String,
@@ -157,7 +157,7 @@ pub struct AppItem {
 }
 
 impl AppItem {
-    /// An item that reports `id` when chosen, shown as `label` (see
+    /// Item that reports `id` when chosen and shows as `label` (see
     /// [`MenuItem::new`]).
     pub fn new(id: impl Into<String>, label: impl Into<String>) -> Self {
         Self {
@@ -168,20 +168,22 @@ impl AppItem {
         }
     }
 
-    /// Shown greyed out and not chosen, when `enabled` is false.
+    /// Grays the item out when `enabled` is false. A grayed-out item cannot
+    /// be chosen.
     pub fn enabled(mut self, enabled: bool) -> Self {
         self.enabled = enabled;
         self
     }
 
-    /// A check item, shown checked when `checked` is true. Choosing it does
-    /// not change the mark; the application shows it as it decides.
+    /// Makes the item a check item shown checked when `checked` is true.
+    /// Choosing it does not change the mark; the application shows it as it
+    /// decides.
     pub fn checked(mut self, checked: bool) -> Self {
         self.checked = Some(checked);
         self
     }
 
-    /// The id it reports when chosen.
+    /// Id it reports when chosen.
     pub fn id(&self) -> &str {
         &self.id
     }
@@ -194,13 +196,13 @@ impl AppItem {
         self.enabled
     }
 
-    /// Whether it is checked, for a check item.
+    /// Whether it is checked; none for an item that is not a check item.
     pub fn is_checked(&self) -> Option<bool> {
         self.checked
     }
 }
 
-/// A submenu of a [`ContextMenu`]. Shown only when an item of it is.
+/// Submenu of a [`ContextMenu`]. It shows only when an item of it does.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Submenu {
     label: String,
@@ -228,7 +230,7 @@ impl Submenu {
     }
 }
 
-/// What kind of media was right-clicked.
+/// Kind of media right-clicked.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum MediaKind {
@@ -256,35 +258,33 @@ pub struct ContextMenuTarget {
 }
 
 impl ContextMenuTarget {
-    /// Returns the origin of the document right-clicked (the page's or a
-    /// frame's inside it). A sandboxed document's origin is opaque here
-    /// whatever its URL.
+    /// Origin of the document right-clicked (the page's or a frame's inside
+    /// it). A sandboxed document's origin is opaque here whatever its URL.
     pub fn origin(&self) -> &Origin {
         &self.origin
     }
 
-    /// The URL of the page the browser shows.
+    /// URL of the page the browser shows.
     pub fn page_url(&self) -> &str {
         &self.page_url
     }
 
-    /// The URL of the document right-clicked, the page's or a frame's.
+    /// URL of the document right-clicked (the page's or a frame's).
     pub fn frame_url(&self) -> &str {
         &self.frame_url
     }
 
-    /// The URL of the link right-clicked.
+    /// URL of the link right-clicked.
     pub fn link_url(&self) -> Option<&str> {
         self.link_url.as_deref()
     }
 
-    /// Returns the kind of media right-clicked (for example an image or a
-    /// video).
+    /// Kind of media right-clicked (an image or a video for example).
     pub fn media(&self) -> Option<MediaKind> {
         self.media.as_ref().map(|(kind, _)| *kind)
     }
 
-    /// The URL of the media right-clicked, when it has one.
+    /// URL of the media right-clicked; none when it has none.
     pub fn media_url(&self) -> Option<&str> {
         self.media
             .as_ref()
@@ -292,7 +292,7 @@ impl ContextMenuTarget {
             .filter(|url| !url.is_empty())
     }
 
-    /// The text selected where the right-click was.
+    /// Text selected where the right-click was.
     pub fn selection(&self) -> Option<&str> {
         self.selection.as_deref()
     }
@@ -303,22 +303,22 @@ impl ContextMenuTarget {
         self.editable
     }
 
-    /// The misspelled word right-clicked.
+    /// Misspelled word right-clicked.
     pub fn misspelled_word(&self) -> Option<&str> {
         self.misspelled_word.as_deref()
     }
 
-    /// Where the right-click was, in the browser's view.
+    /// Where the right-click was in the browser's view.
     pub fn position(&self) -> (i32, i32) {
         self.position
     }
 
-    /// The browser right-clicked.
+    /// Browser right-clicked.
     pub fn browser(&self) -> Option<BrowserId> {
         self.browser
     }
 
-    /// What the right-click was on, as the log says it.
+    /// Returns what the right-click was on as the log says it.
     fn kinds(&self) -> String {
         let mut kinds = Vec::new();
         if self.link_url.is_some() {
@@ -350,7 +350,7 @@ impl ContextMenuTarget {
     }
 }
 
-/// The menu a right-click opens, passed to
+/// Menu a right-click opens for
 /// [`App::on_context_menu`](crate::App::on_context_menu) to edit.
 #[derive(Debug, Clone)]
 pub struct ContextMenu {
@@ -377,7 +377,7 @@ impl ContextMenu {
         self.items.push(item.into());
     }
 
-    /// Takes `item` out, from its submenus too.
+    /// Takes `item` out of the menu and its submenus.
     pub fn remove(&mut self, item: StandardItem) {
         remove_from(&mut self.items, item);
     }
@@ -397,7 +397,7 @@ fn remove_from(items: &mut Vec<MenuItem>, item: StandardItem) {
     }
 }
 
-/// An item of the application's chosen, passed to
+/// Chosen item of the application's for
 /// [`App::on_context_menu_command`](crate::App::on_context_menu_command).
 #[derive(Debug, Clone)]
 pub struct ContextMenuCommand {
@@ -406,7 +406,7 @@ pub struct ContextMenuCommand {
 }
 
 impl ContextMenuCommand {
-    /// The item's id, as [`MenuItem::new`] gave it.
+    /// Item's id as [`MenuItem::new`] gave it.
     pub fn id(&self) -> &str {
         &self.id
     }
@@ -418,7 +418,7 @@ impl ContextMenuCommand {
 }
 
 /// Returns Kurogane's menu for `target`. A text field gets the editing
-/// items, under the spelling items when Chromium has some (`spelling`). A
+/// items under the spelling items when Chromium has some (`spelling`). A
 /// selection gets Copy and anything else nothing. A debug build (`debug`)
 /// adds Inspect last.
 fn default_items(target: &ContextMenuTarget, spelling: bool, debug: bool) -> Vec<MenuItem> {
@@ -454,7 +454,7 @@ fn default_items(target: &ContextMenuTarget, spelling: bool, debug: bool) -> Vec
 }
 
 /// Returns `items` without what does not show. A standard item `hidden`
-/// returns true for goes at every level, as does a submenu left empty.
+/// returns true for goes at every level and so does a submenu left empty.
 fn visible(items: Vec<MenuItem>, hidden: &mut impl FnMut(StandardItem) -> bool) -> Vec<MenuItem> {
     items
         .into_iter()
@@ -531,10 +531,10 @@ enum Style {
     Alloy,
 }
 
-/// The command id of `item` in a menu of `style`. None for an item that
-/// style has no command for (Alloy's Inspect, which Kurogane runs itself;
-/// the spelling items, taken from Chromium's own menu) or a name the build
-/// does not have.
+/// Returns the command id of `item` in a menu of `style`. None for an item
+/// that style has no command for (Alloy's Inspect that Kurogane runs itself
+/// and the spelling items taken from Chromium's own menu) or a name the
+/// build does not have.
 fn command_id(style: Style, item: StandardItem) -> Option<c_int> {
     use StandardItem::*;
     match style {
@@ -587,8 +587,8 @@ fn spelling_ids(style: Style) -> (Vec<c_int>, Option<c_int>) {
         Style::Chrome => {
             static IDS: OnceLock<(Vec<c_int>, Option<c_int>)> = OnceLock::new();
             IDS.get_or_init(|| {
-                // Each by its own name: the header's _LAST is another name
-                // for _4, which CEF's names do not carry
+                // Each by its own name. The header's _LAST is another name
+                // for _4 that CEF's names do not carry
                 let suggestions = [
                     c"IDC_SPELLCHECK_SUGGESTION_0",
                     c"IDC_SPELLCHECK_SUGGESTION_1",
@@ -664,8 +664,8 @@ fn label(item: StandardItem) -> String {
         Inspect => (c"IDS_CONTENT_CONTEXT_INSPECTELEMENT", "I&nspect"),
         SpellingSuggestions | AddToDictionary => return String::new(),
     };
-    // SAFETY: `name` is a valid, null-terminated C string, only read for
-    // the call.
+    // SAFETY: `name` is a valid null-terminated C string that is read only
+    // for the call
     let id = unsafe { tanso::sys::cef_id_for_pack_string_name(name.as_ptr()) };
     let localized = (id >= 0)
         .then(resource_bundle_get_global)
@@ -675,8 +675,8 @@ fn label(item: StandardItem) -> String {
     localized.unwrap_or_else(|| english.to_owned())
 }
 
-/// Whether `item` can run now, by what the page reports of the editing it
-/// allows and the browser of its history.
+/// Returns whether `item` can run now by what the page reports of the
+/// editing it allows and the browser of its history.
 fn enabled(item: StandardItem, edit: i64, browser: &Browser) -> bool {
     let can = |flag: i64| edit & flag != 0;
     match item {
@@ -730,7 +730,7 @@ impl Document {
         }
     }
 
-    /// Whether the document is still the one `browser` shows.
+    /// Returns whether the document is still the one `browser` shows.
     fn still_in(&self, browser: &Browser) -> bool {
         let main = browser
             .main_frame()
@@ -746,13 +746,13 @@ impl Document {
 
 /// Process message a renderer sends the browser when a document whose own
 /// origin is opaque (a sandboxed document) gets its script context. CEF's
-/// menu reports only URLs, which hide a sandbox.
+/// menu reports only URLs; they hide a sandbox.
 pub(crate) const OPAQUE_DOCUMENT: &str = "kurogane-opaque-document";
-/// ...and when that context goes.
+/// Process message a renderer sends the browser when that context goes.
 pub(crate) const OPAQUE_DOCUMENT_GONE: &str = "kurogane-opaque-document-gone";
 
-/// Notes, or forgets, the opaque document of `frame` in `browser`, from
-/// `message`, the renderer's [`OPAQUE_DOCUMENT`] or [`OPAQUE_DOCUMENT_GONE`].
+/// Notes or forgets the opaque document of `frame` in `browser` from the
+/// renderer's [`OPAQUE_DOCUMENT`] or [`OPAQUE_DOCUMENT_GONE`] in `message`.
 /// Returns whether `message` was one of those. A renderer that claims a
 /// document is opaque only makes its menu's target more cautious.
 pub(crate) fn opaque_document(
@@ -781,9 +781,9 @@ pub(crate) fn opaque_document(
     true
 }
 
-/// Fills `model` with `items`, giving the application's items, the
-/// submenus and Alloy's Inspect ids from CEF's range for an application's
-/// own (`next`); notes what each command id runs in `commands`.
+/// Renderer of menu items into Chromium's menu model. The application's
+/// items, the submenus and Alloy's Inspect take ids from CEF's range for an
+/// application's own (`next`). `commands` notes what each command id runs.
 struct Render<'a> {
     style: Style,
     browser: &'a Browser,
@@ -852,7 +852,7 @@ impl Render<'_> {
         }
         let id = match command_id(self.style, item) {
             Some(id) => id,
-            // Alloy has no Inspect: Kurogane runs it itself
+            // Alloy has no Inspect; Kurogane runs it itself
             None if item == StandardItem::Inspect => match self.user_id() {
                 Some(id) => id,
                 None => return,
@@ -868,7 +868,7 @@ impl Render<'_> {
     }
 }
 
-/// The target of `params`, a right-click in `browser`.
+/// Returns `params` as the target of a right-click in `browser`.
 fn target_of(params: &ContextMenuParams, browser: Option<BrowserId>) -> ContextMenuTarget {
     let text = |value: CefStringUserfree| CefString::from(&value).to_string();
     let some = |value: String| (!value.is_empty()).then_some(value);
@@ -893,18 +893,18 @@ fn target_of(params: &ContextMenuParams, browser: Option<BrowserId>) -> ContextM
     }
 }
 
-/// The kind of media `params` was opened on.
+/// Returns the kind of media `params` was opened on.
 ///
-/// tanso binds the media type as a Rust enum, which a value CEF adds
-/// later could not hold. CEF's function is called as returning the integer
+/// tanso binds the media type as a Rust enum that a value CEF adds later
+/// could not hold. CEF's function is called as returning the integer
 /// it does (as `crate::client`'s `transition` does).
 fn media_kind(params: &ContextMenuParams) -> Option<MediaKind> {
     let raw = params.get_raw();
     type GetMediaType = unsafe extern "C" fn(*mut sys::_cef_context_menu_params_t) -> i32;
-    // SAFETY: `raw` is the live params CEF passed to this callback, borrowed
-    // as the call's `self` like every method tanso calls. The slot returns
-    // cef_context_menu_media_type_t, a C enum: a 32-bit integer on every
-    // platform CEF supports.
+    // SAFETY: `raw` is the live params CEF passed to this callback; it is
+    // borrowed as the call's `self` like every method tanso calls. The slot
+    // returns cef_context_menu_media_type_t (a C enum and a 32-bit integer
+    // on every platform CEF supports)
     let value = unsafe {
         let get: GetMediaType = std::mem::transmute((*raw).get_media_type?);
         get(raw)
@@ -920,10 +920,10 @@ fn media_kind(params: &ContextMenuParams) -> Option<MediaKind> {
     }
 }
 
-/// CEF's edit flags this module reads (cef_types.h,
-/// cef_context_menu_edit_state_flags_t). tanso's own constants wrap a C
-/// `int` on Windows and an `unsigned int` elsewhere. A flag is read as the
-/// `i64` either fits in; a test holds these to them on every platform.
+/// CEF's edit flags this module reads (cef_context_menu_edit_state_flags_t
+/// in cef_types.h). tanso's own constants wrap a C `int` on Windows and an
+/// `unsigned int` elsewhere. A flag is read as the `i64` either fits in; a
+/// test holds these to them on every platform.
 mod edit {
     pub const CAN_UNDO: i64 = 1 << 0;
     pub const CAN_REDO: i64 = 1 << 1;
@@ -934,17 +934,17 @@ mod edit {
     pub const CAN_SELECT_ALL: i64 = 1 << 6;
 }
 
-/// The edit flags of `params` (see [`edit`]).
+/// Returns the edit flags of `params` (see [`edit`]).
 fn edit_flags(params: &ContextMenuParams) -> i64 {
     let flags = params.edit_state_flags();
     let flags: &EditFlags = flags.as_ref();
     i64::from(flags.0)
 }
 
-/// Builds the menu of a right-click in `browser` (`id`, the application's)
-/// into Chromium's `model` and keeps what its items run in the browser's
-/// state. Runs on CEF's UI thread with no lock held; the application's
-/// hook runs here.
+/// Builds the menu of a right-click in `browser` into Chromium's `model` and
+/// keeps what its items run in the browser's state. `id` is the
+/// application's id of `browser`. Runs on CEF's UI thread with no lock held;
+/// the application's hook runs here.
 pub(crate) fn build(
     app: &AppHandle,
     browser: &Browser,
@@ -953,8 +953,8 @@ pub(crate) fn build(
     params: &ContextMenuParams,
     model: &MenuModel,
 ) {
-    // An ending application opens no menu and asks no hook; checked again
-    // after the hook, which may have begun the end itself
+    // An ending application opens no menu and asks no hook. The check runs
+    // again after the hook; the hook may have begun the end itself
     if app.is_ending() {
         debug!("[context menu] not opened: the application is ending");
         model.clear();
@@ -969,7 +969,7 @@ pub(crate) fn build(
         _ => Style::Chrome,
     };
     let mut target = target_of(params, id);
-    // A sandboxed document's own origin is opaque, whatever its URL says
+    // A sandboxed document's own origin is opaque whatever its URL says
     let frame_id = FrameId::of(frame);
     let opaque = id
         .and_then(|id| {
@@ -1003,7 +1003,7 @@ pub(crate) fn build(
         menu.items = defaults;
     }
 
-    // What the application refuses is left out, asking once a command
+    // What the application refuses is left out; each command is asked about once
     let mut asked: Vec<(ChromeCommand, bool)> = Vec::new();
     let mut hidden = |item: StandardItem| {
         let refused = item.command().is_some_and(|command| {
@@ -1056,18 +1056,19 @@ pub(crate) fn build(
     }
 }
 
-/// Runs command `command_id` chosen from the last menu of `browser`, or
+/// Runs command `command_id` chosen from the last menu of `browser` or
 /// leaves it to Chromium. Returns whether it is handled. A standard item
 /// the application refuses now, an item of the application's, Alloy's
 /// Inspect and anything Kurogane did not put in the menu are handled. The
-/// other standard items run as Chromium runs them. UI thread, no lock held.
+/// other standard items run as Chromium runs them. Runs on CEF's UI thread
+/// with no lock held.
 pub(crate) fn chosen(
     app: &AppHandle,
     browser: &Browser,
     id: Option<BrowserId>,
     command_id: c_int,
 ) -> bool {
-    // The guard ends with the statement, before the hooks run
+    // The guard ends with the statement before the hooks run
     let open = id.and_then(|id| app.registry().browsers.get(id)?.context_menu.clone());
     let Some(open) = open else {
         debug!("[context menu] command {command_id} of a menu Kurogane did not build; not run");
@@ -1168,7 +1169,7 @@ mod tests {
             names(&default_items(&target(false, None), false, false)),
             "(none)"
         );
-        // A debug build adds Inspect, after a separator tidy drops on its own
+        // A debug build adds Inspect after a separator tidy drops on its own
         assert_eq!(
             names(&tidy(default_items(&target(false, None), false, true))),
             "Inspect"

@@ -1,4 +1,4 @@
-//! Per-origin, per-operation filesystem capabilities for renderer code.
+//! Per-origin and per-operation filesystem capabilities for renderer code.
 //!
 //! Every `fs.*` call is subject to three independent checks:
 //!
@@ -13,8 +13,8 @@
 //! Nothing is reachable without a grant. Links are never traversed.
 //! Denials never disclose request contents.
 //!
-//! The public surface is [`Filesystem`], which defines scopes and grants and
-//! is passed to [`App::filesystem`](crate::App::filesystem) to install the
+//! The public surface is [`Filesystem`]. It defines scopes and grants and is
+//! passed to [`App::filesystem`](crate::App::filesystem) to install the
 //! `fs.*` commands. [`Filesystem::authorize`] produces the exact authority
 //! granted to an origin for tests and headless checks.
 //!

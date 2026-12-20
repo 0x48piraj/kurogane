@@ -1,3 +1,8 @@
+//! WebAssembly module that bounces colored squares around a canvas.
+//!
+//! The page supplies the drawing calls and the canvas size. It calls `init`
+//! once and `tick` on every animation frame.
+
 #![no_std]
 
 use core::panic::PanicInfo;
@@ -63,7 +68,7 @@ pub extern "C" fn tick() {
             X[i] += VX[i];
             Y[i] += VY[i];
 
-            // bounce off edges
+            // Bounce off edges
             if X[i] < 0.0 || X[i] > w {
                 VX[i] = -VX[i];
             }

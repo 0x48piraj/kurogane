@@ -142,7 +142,7 @@ fn find_makensis() -> Result<PathBuf> {
     bail!("NSIS not found. Install NSIS or set NSIS_PATH environment variable.");
 }
 
-/// Start Menu shortcut block, emitted when `windows.start-menu-shortcut` is on.
+/// Start Menu shortcut block emitted when `windows.start-menu-shortcut` is on.
 const START_MENU_SHORTCUT_BLOCK: &str = r#"    ; Start Menu shortcut
     CreateDirectory "$SMPROGRAMS\${PRODUCTNAME}"
     CreateShortCut "$SMPROGRAMS\${PRODUCTNAME}\${PRODUCTNAME}.lnk" "$INSTDIR\${MAINBINARYNAME}"
@@ -150,7 +150,7 @@ const START_MENU_SHORTCUT_BLOCK: &str = r#"    ; Start Menu shortcut
 
 "#;
 
-/// Desktop shortcut block, emitted when `windows.desktop-shortcut` is on.
+/// Desktop shortcut block emitted when `windows.desktop-shortcut` is on.
 const DESKTOP_SHORTCUT_BLOCK: &str = r#"    ; Desktop shortcut
     CreateShortCut "$DESKTOP\${PRODUCTNAME}.lnk" "$INSTDIR\${MAINBINARYNAME}"
 
@@ -230,18 +230,17 @@ fn generate_installer_nsi(
     Ok(nsi_path)
 }
 
-/// Escapes a value for use in a quoted NSIS string.
+/// Returns `value` escaped for a quoted NSIS string.
 ///
-/// Escapes `$` and `"` as `$$` and `$"`, respectively.
-/// Backslashes are preserved.
+/// `$` becomes `$$` and `"` becomes `$"`. Backslashes are kept.
 ///
-/// Newlines are replaced with spaces; a `!define` cannot span lines.
+/// Newlines become spaces; a `!define` cannot span lines.
 fn escape_nsis(value: &str) -> String {
     let mut escaped = String::with_capacity(value.len());
 
     for ch in value.chars() {
         match ch {
-            // Quote escaping introduces `$`, so handle `$` first
+            // Quote escaping introduces `$`; handle `$` first
             '$' => escaped.push_str("$$"),
             '"' => escaped.push_str("$\\\""),
             '\r' | '\n' => escaped.push(' '),
@@ -252,14 +251,14 @@ fn escape_nsis(value: &str) -> String {
     escaped
 }
 
-/// Resolves the installer architecture, preferring `ARCH` when provided.
+/// Returns the installer architecture; `ARCH` takes precedence when set.
 fn installer_arch() -> &'static str {
     classify_arch(std::env::var("ARCH").ok().as_deref())
 }
 
-/// Classifies the installer architecture from an optional `ARCH` value.
+/// Returns the installer architecture for the `ARCH` value `env_arch`.
 ///
-/// Unset or empty values fall back to the compilation target.
+/// An unset or empty value falls back to the compilation target.
 fn classify_arch(env_arch: Option<&str>) -> &'static str {
     match env_arch.map(str::to_ascii_lowercase).as_deref() {
         Some(arch) if !arch.is_empty() => {
@@ -364,7 +363,7 @@ pub fn build(
         tui::field("installer", tui::format_path(&installer_path));
     }
 
-    // Cleanup staging
+    // Remove the staged bundle
     fs::remove_dir_all(&bundle_dir)
         .with_context(|| format!("failed to remove directory {}", bundle_dir.display()))?;
 
@@ -459,7 +458,7 @@ mod tests {
         fs::read_to_string(nsi).unwrap()
     }
 
-    /// Generates an NSIS script from the supplied packaging configuration.
+    /// Generates an NSIS script in `dir` from `config`.
     fn generated_nsi_with(dir: &Path, config: &PackagingConfig) -> String {
         let mut dist = test_distribution(dir);
         config.app.apply_to(&mut dist.metadata, dir);

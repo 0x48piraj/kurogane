@@ -1,3 +1,9 @@
+//! Three application windows placed and titled by their options or their page.
+//!
+//! One window keeps the default options. One sits at the placement it asks
+//! for under its page's title. One is centered at its size under a title of
+//! its own.
+
 use kurogane::{WindowOptions, WindowPlacement, WindowState};
 
 fn main() {
@@ -6,7 +12,7 @@ fn main() {
         .start()
         .expect("Kurogane failed to initialize");
 
-    // Placed where it is asked, titled after its page
+    // Placed where it is asked and titled after its page
     runtime
         .create_window(
             "https://en.wikipedia.org/wiki/Rust_(programming_language)",
@@ -20,7 +26,7 @@ fn main() {
         )
         .expect("failed to create browser window");
 
-    // Centred at its size, under a title of its own
+    // Centered at its size under a title of its own
     runtime
         .create_window(
             "https://github.com/0x48piraj/kurogane",

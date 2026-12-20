@@ -5,19 +5,19 @@ use crate::window_closing::Closing;
 use crate::window_options::WindowState;
 use tracing::debug;
 
-/// Identifier of a window, never reused while the application runs.
+/// Window identifier never reused while the application runs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct WindowId(u32);
 
 impl WindowId {
-    /// Returns the identifier as a number.
+    /// Identifier as a number.
     pub fn as_u32(&self) -> u32 {
         self.0
     }
 }
 
-/// What the runtime knows about an open window, from
-/// [`AppHandle::windows`](crate::AppHandle::windows).
+/// What the runtime knows about an open window as
+/// [`AppHandle::windows`](crate::AppHandle::windows) reports it.
 #[derive(Debug, Clone)]
 pub struct WindowMetadata {
     /// Window identifier.
@@ -30,17 +30,17 @@ pub(crate) struct WindowEntry {
     pub window: Window,
     pub browser_id: Option<BrowserId>,
     pub metadata: WindowMetadata,
-    /// Whether the window takes its page's title (crate::window)
+    /// Whether the window takes its page's title (crate::window).
     pub follows_title: bool,
     pub kind: WindowKind,
     /// Where the window is in its normal state (neither maximized, minimized
-    /// nor fullscreen) and restores to (crate::window)
+    /// nor fullscreen) and restores to (crate::window).
     pub restored: Option<Rect>,
-    /// A normal size the window last showed at, waiting to settle before it
-    /// becomes `restored` (`SIZES_SETTLE`)
+    /// Normal size the window last showed at that waits to settle before it
+    /// becomes `restored` (`SIZES_SETTLE`).
     settling: Option<Settling>,
-    /// The state the window last showed in while not minimized and comes back
-    /// as once restored (crate::window_closing)
+    /// State the window last showed in while not minimized and comes back as
+    /// once restored (crate::window_closing).
     pub shown: WindowState,
 }
 
@@ -50,32 +50,32 @@ pub(crate) struct WindowEntry {
 /// one report that carries its state.
 const SIZES_SETTLE: bool = cfg!(target_os = "macos");
 
-/// A normal size a window showed at, waiting to settle.
+/// Normal size a window showed at that is waiting to settle.
 struct Settling {
     bounds: Rect,
-    /// The report it came from; a later report replaces it
+    /// Report it came from; a later report replaces it.
     generation: u64,
 }
 
 /// What opened a window.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum WindowKind {
-    /// The application's window (the start window, create_window's or one a
-    /// page opened as the application's). The application hears of its close
-    /// (crate::window_closing)
+    /// Application window (the start window, create_window's or one a page
+    /// opened as the application's). The application hears of its close
+    /// (crate::window_closing).
     Application,
-    /// A page's popup, or DevTools
+    /// A page's popup or DevTools.
     Popup,
 }
 
 pub(crate) struct WindowRegistry {
     windows: HashMap<WindowId, WindowEntry>,
     lookup: HashMap<BrowserId, WindowId>,
-    /// The names the application gave its windows (WindowOptions::name),
-    /// each held by its window from its ID on until its close is reported
+    /// Names the application gave its windows (WindowOptions::name). Each
+    /// window holds its name from its ID on until its close is reported.
     names: HashMap<String, WindowId>,
     next_id: u32,
-    /// The last bounds report's number, which a settling size waits under
+    /// Number of the last bounds report; a settling size waits under it.
     generation: u64,
 }
 
@@ -96,8 +96,8 @@ impl WindowRegistry {
         id
     }
 
-    /// An ID for a new window named `name`, which holds the name from now
-    /// on; or, when an open window holds it already, that window.
+    /// Allocates an ID for a new window named `name` that holds the name from
+    /// now on. The error is the open window holding the name already.
     pub fn allocate_named(&mut self, name: &str) -> Result<WindowId, WindowId> {
         if let Some(&holder) = self.names.get(name) {
             return Err(holder);
@@ -117,7 +117,7 @@ impl WindowRegistry {
         Some(name)
     }
 
-    /// The window that holds `name`.
+    /// Returns the window that holds `name`.
     pub fn window_named(&self, name: &str) -> Option<WindowId> {
         self.names.get(name).copied()
     }
@@ -159,7 +159,8 @@ impl WindowRegistry {
     }
 
     pub fn unregister(&mut self, id: WindowId) -> bool {
-        // Let go already when its browser closed, unless it never had one
+        // A window let go of its name when its browser closed; one that never
+        // had a browser still holds it
         self.release_name(id);
         if let Some(entry) = self.windows.remove(&id) {
             if let Some(bid) = entry.browser_id {
@@ -187,10 +188,10 @@ impl WindowRegistry {
         }
     }
 
-    /// Records that window `id`, not minimized, shows in `state` at
-    /// `bounds` (crate::window). Bounds it shows normally at are where it
-    /// restores to, at once or once they settle (`SIZES_SETTLE`). A maximized
-    /// or fullscreen window's bounds are its display's. Returns the
+    /// Records that window `id` shows in `state` at `bounds` while not
+    /// minimized (crate::window). Bounds it shows normally at are where it
+    /// restores to either at once or once they settle (`SIZES_SETTLE`). A
+    /// maximized or fullscreen window's bounds are its display's. Returns the
     /// generation [`WindowRegistry::settle`] takes when the bounds settle.
     pub fn shown(&mut self, id: WindowId, state: WindowState, bounds: &Rect) -> Option<u64> {
         self.generation += 1;
@@ -235,7 +236,7 @@ impl WindowRegistry {
         }
     }
 
-    /// Returns the close report of application window `id`, whose browser
+    /// Returns the close report of application window `id` once its browser
     /// has closed (crate::window_closing). The window lets go of its name.
     /// None for a popup's window.
     pub fn closing(&mut self, id: WindowId) -> Option<Closing> {
@@ -283,7 +284,7 @@ impl WindowRegistry {
         true
     }
 
-    /// Forgets that a window shows `browser_id`, which has closed. The
+    /// Forgets that a window shows the closed browser `browser_id`. The
     /// window stays registered until CEF destroys it.
     pub fn unlink_browser(&mut self, browser_id: BrowserId) {
         if let Some(id) = self.lookup.remove(&browser_id)

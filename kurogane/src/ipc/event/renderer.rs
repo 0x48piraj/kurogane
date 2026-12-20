@@ -12,7 +12,7 @@ use crate::ipc::renderer_state::with_state;
 use crate::ipc::utils::{array_buffer, rejection};
 use crate::ipc::FrameId;
 
-/// Handle an event message arriving from the browser (renderer-side dispatch).
+/// Handles an event message from the browser on the renderer side.
 pub fn handle_event_renderer(
     addressed: &FrameId,
     envelope: &Envelope,
@@ -30,7 +30,7 @@ pub fn handle_event_renderer(
 }
 
 /// Removes a subscription the browser refused and calls its `onError` with
-/// `"{code}: {message}"`, the form the bridge's `toError` parses.
+/// `"{code}: {message}"`. The bridge's `toError` parses that form.
 fn on_refused(addressed: &FrameId, envelope: &Envelope, payload: &[u8]) -> bool {
     let (code, message) = decode_error_payload(payload);
     let removed = with_state(|state| state.refused(envelope.correlation_id as i32, addressed));
@@ -39,7 +39,7 @@ fn on_refused(addressed: &FrameId, envelope: &Envelope, payload: &[u8]) -> bool 
         envelope.correlation_id, message
     );
 
-    // The lock is released: the callback may call core.on() or core.off().
+    // The lock is released; the callback may call core.on() or core.off()
     let Some((context, Some(on_error))) = removed else {
         return true;
     };
@@ -64,7 +64,7 @@ fn on_emit(
     };
 
     let target = with_state(|state| state.event(envelope.correlation_id as i32, addressed));
-    // The lock is released before JavaScript runs: the callback may re-enter
+    // The lock is released before JavaScript runs; the callback may re-enter
     let Some((context, callback)) = target else {
         debug!(
             "[Event Renderer] '{}' for unknown or foreign subscription {}",
@@ -75,7 +75,7 @@ fn on_emit(
     if context.enter() == 0 {
         return true;
     }
-    // Bytes arrive as an ArrayBuffer, JSON as a string
+    // Bytes arrive as an ArrayBuffer and JSON as a string
     let value = if envelope.payload_kind == PAYLOAD_BINARY {
         array_buffer(data, filled)
     } else {

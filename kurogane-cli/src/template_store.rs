@@ -13,12 +13,12 @@ use anyhow::{Context, Result};
 
 use crate::tui;
 
-/// Returns the clone URL of the git repository `reference` names, by
+/// Returns the clone URL of the git repository `reference` names under
 /// cargo-generate's rules.
 ///
-/// A host shorthand or URL names a repository, then an existing path names a
-/// local template, then `owner/repo` names a GitHub repository. Anything else,
-/// such as a cargo-generate favorite, is cargo-generate's to place.
+/// Precedence runs from a host shorthand or URL (a repository) to an existing
+/// path (a local template) to `owner/repo` (a GitHub repository). Anything
+/// else (a cargo-generate favorite for example) is cargo-generate's to place.
 pub(crate) fn git_url(reference: &str, cwd: &Path) -> Option<String> {
     if let Some(url) = shorthand_url(reference) {
         return Some(url);
@@ -86,7 +86,7 @@ impl Store {
     }
 
     /// Returns the snapshot of the git template at `url` after refreshing it
-    /// through `fetch`, or the last snapshot when the refresh fails.
+    /// through `fetch`. A failed refresh leaves the last snapshot.
     ///
     /// `fetch` clones the template into the directory it is given.
     pub(crate) fn snapshot(
@@ -160,8 +160,8 @@ impl Store {
     }
 }
 
-/// Returns the snapshot directory of `url` within the store, its host and
-/// path with each part limited to letters, digits, `.`, `-` and `_`.
+/// Returns the snapshot directory of `url` within the store. It is the URL's
+/// host and path with each part limited to letters, digits, `.`, `-` and `_`.
 fn snapshot_key(url: &str) -> PathBuf {
     let rest = url.split_once("://").map_or(url, |(_, rest)| rest);
     let rest = rest.split_once('@').map_or(rest, |(_, rest)| rest);
@@ -183,7 +183,7 @@ fn snapshot_key(url: &str) -> PathBuf {
         .collect()
 }
 
-/// Returns how long ago `snapshot` was taken, in words.
+/// Returns in words how long ago `snapshot` was taken.
 fn age(snapshot: &Path) -> String {
     let elapsed = fs::metadata(snapshot)
         .and_then(|metadata| metadata.modified())
@@ -202,8 +202,8 @@ fn age(snapshot: &Path) -> String {
     }
 }
 
-/// Clones the git template at `url` into `into` with its submodules, keeping
-/// the files alone.
+/// Clones the git template at `url` with its submodules into `into` and keeps
+/// only the files.
 ///
 /// The clone takes the settings cargo-generate uses. HTTP clones are shallow;
 /// the user's credential helpers, SSH agent and keys authenticate; prompts

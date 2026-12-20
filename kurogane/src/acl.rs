@@ -1,20 +1,20 @@
 //! Access control over which origins may reach which IPC endpoints.
 //!
-//! The renderer installs `window.kurogane` in every V8 context, sub-frames
-//! included. The router consults this table before a command is invoked or a
+//! The renderer installs `window.kurogane` in every V8 context (sub-frames
+//! included). The router consults this table before a command is invoked or a
 //! stream is opened and before an event subscription is accepted.
 //!
 //! - Policy is data. It maps a name to a rule for commands (commands and
 //!   streams share a namespace) and separately for events. Unlisted names
 //!   follow one default.
 //! - By default an unlisted name is reachable only from the application's own
-//!   origin, the origin of its start page. A page of any other origin, in a
-//!   popup, an iframe or a window navigated away, reaches only what a rule
+//!   origin (the origin of its start page). A page of any other origin (in a
+//!   popup, an iframe or a window navigated away) reaches only what a rule
 //!   names; the opaque origin reaches no unlisted name.
 //! - Rules match [`Origin`] values (`scheme://host[:port]`); the opaque origin can
 //!   never be listed.
 //! - Commands owned by a native capability (the `fs.*` family) are
-//!   authorized by that capability's grants, never by this table.
+//!   authorized by that capability's grants and never by this table.
 //!
 //! The table is a "which origins are trusted" boundary. It does not defend
 //! against compromised content inside a trusted origin (XSS).
@@ -29,7 +29,7 @@ use crate::error::ConfigError;
 /// Security origin of a frame as `scheme://host[:port]` or opaque.
 ///
 /// Serialized like `location.origin` with a lowercase scheme and host and
-/// default ports elided. Frames without a host (`file:`, `data:`, `about:`)
+/// default ports elided. Frames without a host (`file:`, `data:` and `about:`)
 /// and unparseable URLs are opaque. An opaque origin matches no rule and no
 /// grant.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -46,10 +46,10 @@ enum Repr {
 }
 
 impl Origin {
-    /// The opaque origin.
+    /// Opaque origin.
     pub const OPAQUE: Origin = Origin(Repr::Opaque);
 
-    /// The origin of the document at `url` (browser side; never fails).
+    /// Returns the origin of the document at `url` (browser side; never fails).
     pub fn from_url(url: &str) -> Origin {
         url::Url::parse(url)
             .ok()
@@ -62,8 +62,8 @@ impl Origin {
     ///
     /// # Errors
     ///
-    /// Returns [`OriginError`] when `text` is not a URL, has no host, is a
-    /// `file:` URL, or carries a path, query, fragment or credentials.
+    /// [`OriginError`] for a `text` that is not a URL, has no host, is a
+    /// `file:` URL or carries a path, query, fragment or credentials.
     pub fn parse(text: &str) -> Result<Origin, OriginError> {
         let fail = |reason| OriginError {
             input: text.to_owned(),
@@ -94,7 +94,7 @@ impl Origin {
         }))
     }
 
-    /// Returns true for the opaque origin.
+    /// Returns whether this is the opaque origin.
     pub fn is_opaque(&self) -> bool {
         self.0 == Repr::Opaque
     }
@@ -126,7 +126,7 @@ impl FromStr for Origin {
     }
 }
 
-/// A configured origin that does not parse.
+/// Why a configured origin does not parse.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct OriginError {
     input: String,
@@ -148,7 +148,7 @@ enum AclRule {
     Allow(HashSet<Origin>),
     /// Any origin.
     AllowAll,
-    /// A command owned by a native capability, which authorizes every call
+    /// A command owned by a native capability that authorizes every call
     /// itself. Commands only.
     Capability,
 }
@@ -162,20 +162,20 @@ enum DefaultPolicy {
     Deny,
 }
 
-/// Immutable permission table for commands, streams and events, built
+/// Immutable permission table for commands, streams and events. It is built
 /// before startup.
 #[derive(Debug, Clone)]
 pub(crate) struct CommandAcl {
     commands: HashMap<String, AclRule>,
     events: HashMap<String, AclRule>,
     default: DefaultPolicy,
-    /// The origin of the application's start page, the only one an unlisted
-    /// name admits by default. An opaque one admits nothing.
+    /// Origin of the application's start page. It is the only one an
+    /// unlisted name admits by default. An opaque one admits nothing.
     app_origin: Origin,
 }
 
 impl CommandAcl {
-    /// An empty table for the application whose start page has `app_origin`.
+    /// Empty table for the application whose start page has `app_origin`.
     pub(crate) fn new(app_origin: Origin) -> Self {
         Self {
             commands: HashMap::new(),
@@ -185,19 +185,19 @@ impl CommandAcl {
         }
     }
 
-    /// The origin of the application's start page.
+    /// Origin of the application's start page.
     pub(crate) fn app_origin(&self) -> &Origin {
         &self.app_origin
     }
 
-    /// Allows `origins` to invoke the command or open the stream `name`,
-    /// merged with an existing rule.
+    /// Allows `origins` to invoke the command or open the stream `name`. The
+    /// origins merge with an existing rule.
     ///
     /// # Errors
     ///
-    /// [`ConfigError::OpaqueOrigin`] if an origin is opaque;
-    /// [`ConfigError::CapabilityCommand`] if `name` belongs to a native
-    /// capability. The table is unchanged on error.
+    /// [`ConfigError::OpaqueOrigin`] for an opaque origin.
+    /// [`ConfigError::CapabilityCommand`] for a `name` that belongs to a
+    /// native capability. The table is unchanged on error.
     pub(crate) fn allow(
         &mut self,
         name: impl Into<String>,
@@ -210,8 +210,8 @@ impl CommandAcl {
     ///
     /// # Errors
     ///
-    /// [`ConfigError::CapabilityCommand`] if `name` belongs to a native
-    /// capability.
+    /// [`ConfigError::CapabilityCommand`] for a `name` that belongs to a
+    /// native capability.
     pub(crate) fn allow_all(&mut self, name: impl Into<String>) -> Result<(), ConfigError> {
         let name = name.into();
         if matches!(self.commands.get(&name), Some(AclRule::Capability)) {
@@ -225,7 +225,8 @@ impl CommandAcl {
     ///
     /// # Errors
     ///
-    /// [`ConfigError::CapabilityCommand`] if `name` already has a rule.
+    /// [`ConfigError::CapabilityCommand`] for a `name` that already has a
+    /// rule.
     pub(crate) fn capability(&mut self, name: &str) -> Result<(), ConfigError> {
         if self.commands.contains_key(name) {
             return Err(ConfigError::CapabilityCommand(name.to_owned()));
@@ -234,12 +235,12 @@ impl CommandAcl {
         Ok(())
     }
 
-    /// Allows `origins` to subscribe to the event `name`, merged with an
-    /// existing rule.
+    /// Allows `origins` to subscribe to the event `name`. The origins merge
+    /// with an existing rule.
     ///
     /// # Errors
     ///
-    /// [`ConfigError::OpaqueOrigin`] if an origin is opaque.
+    /// [`ConfigError::OpaqueOrigin`] for an opaque origin.
     pub(crate) fn allow_event(
         &mut self,
         name: impl Into<String>,
@@ -265,7 +266,7 @@ impl CommandAcl {
         self.decide(self.commands.get(name), origin)
     }
 
-    /// Whether `origin` may subscribe to the event `name`.
+    /// Returns whether `origin` may subscribe to the event `name`.
     pub(crate) fn allows_event(&self, name: &str, origin: &Origin) -> bool {
         self.decide(self.events.get(name), origin)
     }

@@ -31,8 +31,8 @@ wrap_app! {
                 delegate.on_before_command_line_processing(cmd);
             }
 
-            // Startup policy is currently only applied to the main browser process
-            // Chromium propagates the relevant switches to child processes
+            // Startup policy applies only to the main browser process; Chromium
+            // propagates the relevant switches to child processes
             if process_type.is_some() {
                 return;
             }
@@ -46,7 +46,7 @@ wrap_app! {
                 crate::gpu::linux::apply_offscreen(&mut flags);
             }
             #[cfg(feature = "gpu-frames")]
-            crate::offscreen::apply_gpu_frames_flags(&mut flags, self.spec.gpu_frames);
+            crate::offscreen::apply_gpu_frames_flags(&mut flags, self.spec.gpu_adapter.as_ref());
             apply_credential_flags(&mut flags, self.spec.credential_storage);
             apply_embedding_flags(&mut flags, self.spec.mode);
             apply_flag_defaults(&mut flags);
@@ -102,7 +102,7 @@ wrap_app! {
 }
 
 impl KuroganeApp {
-    /// Makes the application object every process of the application uses.
+    /// Application object every process of the application uses.
     pub(crate) fn create(app: AppHandle, spec: RuntimeSpec) -> App {
         let browser_handler = KuroganeBrowserProcessHandler::create(app, spec.clone());
         Self::new(spec, browser_handler)

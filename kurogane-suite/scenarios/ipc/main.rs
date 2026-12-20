@@ -1,3 +1,9 @@
+//! Commands between a page and Rust.
+//!
+//! Buttons on the page call commands with JSON and binary payloads and log
+//! each answer. They cover errors, argument types, parallel and batched calls,
+//! a slow command and a byte-for-byte check of binary echoes.
+
 use kurogane::App;
 use kurogane::IpcError;
 use serde_json::{Value, json};
@@ -5,19 +11,19 @@ use serde_json::{Value, json};
 fn main() {
     kurogane_suite::logging();
     App::new("scenarios/ipc/frontend")
-        // Echo: returns exactly what was sent
+        // Echo returns exactly what was sent
         .command("echo", |payload: Value, _: &kurogane::AppHandle| {
             println!("[echo] {:?}", payload);
             Ok(payload)
         })
-        // Greeting: expects a string, returns a string
+        // Greeting takes a string and returns a string
         .command("greet", |payload: Value, _: &kurogane::AppHandle| {
             let name = payload.as_str().unwrap_or("anonymous");
             println!("[greet] {}", name);
 
             Ok(json!(format!("Hello, {}!", name)))
         })
-        // Divide: expects { a: number, b: number }
+        // Divide takes an object of the numbers a and b
         .command("divide", |payload: Value, _: &kurogane::AppHandle| {
             println!("[divide] {:?}", payload);
 
@@ -49,7 +55,7 @@ fn main() {
                 _ => Err(IpcError::new(format!("File not found: {}", file))),
             }
         })
-        // Slow operation: demonstrates blocking behavior
+        // Slow operation shows blocking behavior
         .command(
             "slow_operation",
             |payload: Value, _: &kurogane::AppHandle| {
@@ -63,7 +69,7 @@ fn main() {
                 }))
             },
         )
-        // Type inspector: proves structured JSON transport
+        // Type inspector proves structured JSON transport
         .command("types", |payload: Value, _: &kurogane::AppHandle| {
             Ok(json!({
                 "is_object": payload.is_object(),

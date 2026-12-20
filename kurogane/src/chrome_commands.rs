@@ -1,20 +1,19 @@
-//! CEF command filtering for Kurogane.
+//! Filters the Chromium commands a Kurogane window runs.
 //!
-//! A Kurogane window omits standard browser UI (tab strips, toolbars, app menus).
-//! However, the underlying CEF framework still processes default Chrome shortcuts
-//! (for example Ctrl+N and Ctrl+T). The context menu is Kurogane's own
-//! (`crate::context_menu`), whose standard items ask the application as
-//! these commands do.
+//! A Kurogane window has no standard browser UI (tab strips, toolbars and
+//! app menus). CEF still runs Chrome's default shortcuts (Ctrl+N and Ctrl+T for
+//! example). The context menu is Kurogane's own (`crate::context_menu`); its
+//! standard items ask the application as these commands do.
 //!
-//! To prevent CEF from spawning unmanaged native windows or tabs, this module intercepts
-//! the command pipeline. Kurogane uses a strict allowlist. Commands execute only if they
-//! operate on the current page context. All other commands are intentionally swallowed.
-//! On macOS, Chrome's quit command maps ⌘Q to application termination.
+//! A strict allowlist keeps CEF from opening unmanaged native windows or tabs.
+//! A command runs only when it acts on the current page. Every other command
+//! is dropped on purpose. On macOS Chrome's quit command maps ⌘Q to
+//! application termination.
 //!
 //! The application's [`App::on_chrome_command`](crate::App::on_chrome_command)
-//! is then asked about each command the allowlist lets run, named by
-//! [`ChromeCommand`]. It may refuse it. It never sees a command Kurogane
-//! refuses and so never allows one.
+//! is asked about each command the allowlist lets run as a [`ChromeCommand`].
+//! It may refuse it. It never sees a command Kurogane refuses and so never
+//! allows one.
 //!
 //! Kurogane's own key shortcuts (`crate::shortcuts`) run as these commands.
 //! The hook decides them as it decides the context menu's.
@@ -30,18 +29,18 @@ use tracing::{debug, error};
 use crate::browser_registry::{BrowserId, BrowserType};
 use crate::runtime::AppHandle;
 
-/// A command Chromium runs in a window of the application's, from a key
-/// shortcut or the context menu, as
-/// [`App::on_chrome_command`](crate::App::on_chrome_command) is asked about
-/// it. Chromium's own commands are folded by what the user asked for. Every
-/// kind of reload is [`Reload`](Self::Reload); the context menu's Copy and
-/// Ctrl+C are both [`Copy`](Self::Copy).
+/// Command [`App::on_chrome_command`](crate::App::on_chrome_command) is
+/// asked about before Chromium runs it in a window of the application's. It
+/// comes from a key shortcut or the context menu. Chromium's own commands are
+/// folded by what the user asked for. Every kind of reload is
+/// [`Reload`](Self::Reload); the context menu's Copy and Ctrl+C are both
+/// [`Copy`](Self::Copy).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum ChromeCommand {
     Back,
     Forward,
-    /// Reload, also bypassing or clearing the cache.
+    /// Reload including one bypassing or clearing the cache.
     Reload,
     Stop,
     ZoomIn,
@@ -53,7 +52,7 @@ pub enum ChromeCommand {
     Print,
     Cut,
     Copy,
-    /// Paste, also matching the style around it.
+    /// Paste including paste matching the style around it.
     Paste,
     Delete,
     SelectAll,
@@ -65,7 +64,7 @@ pub enum ChromeCommand {
     DevTools,
 }
 
-/// A command about to run, passed to
+/// Command about to run for
 /// [`App::on_chrome_command`](crate::App::on_chrome_command).
 #[derive(Debug, Clone)]
 pub struct ChromeCommandRequest {
@@ -78,18 +77,18 @@ impl ChromeCommandRequest {
         Self { command, browser }
     }
 
-    /// The command.
+    /// Command about to run.
     pub fn command(&self) -> ChromeCommand {
         self.command
     }
 
-    /// The browser it runs in.
+    /// Browser it runs in.
     pub fn browser(&self) -> Option<BrowserId> {
         self.browser
     }
 }
 
-/// The answer of [`App::on_chrome_command`](crate::App::on_chrome_command).
+/// Answer of [`App::on_chrome_command`](crate::App::on_chrome_command).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 #[non_exhaustive]
 pub enum CommandDecision {
@@ -100,8 +99,8 @@ pub enum CommandDecision {
     Refuse,
 }
 
-/// Strict allowlist of page-local commands, by their names in
-/// `cef_command_ids.h`, with the command each is to the application.
+/// Strict allowlist of page-local commands. Each name from
+/// `cef_command_ids.h` pairs with the command it is to the application.
 const ALLOWED: &[(&CStr, ChromeCommand)] = &[
     // Navigation within the page
     (c"IDC_BACK", ChromeCommand::Back),
@@ -119,7 +118,7 @@ const ALLOWED: &[(&CStr, ChromeCommand)] = &[
     (c"IDC_FIND_NEXT", ChromeCommand::Find),
     (c"IDC_FIND_PREVIOUS", ChromeCommand::Find),
     (c"IDC_PRINT", ChromeCommand::Print),
-    // Editing, from shortcuts and from the context menu
+    // Editing from shortcuts and from the context menu
     (c"IDC_CUT", ChromeCommand::Cut),
     (c"IDC_COPY", ChromeCommand::Copy),
     (c"IDC_PASTE", ChromeCommand::Paste),
@@ -137,7 +136,7 @@ const ALLOWED: &[(&CStr, ChromeCommand)] = &[
     // Closing the window the command came from
     (c"IDC_CLOSE_TAB", ChromeCommand::Close),
     (c"IDC_CLOSE_WINDOW", ChromeCommand::Close),
-    // Developer tools, which open as Kurogane popups
+    // Developer tools opening as Kurogane popups
     (c"IDC_DEV_TOOLS", ChromeCommand::DevTools),
     (c"IDC_DEV_TOOLS_CONSOLE", ChromeCommand::DevTools),
     (c"IDC_DEV_TOOLS_INSPECT", ChromeCommand::DevTools),
@@ -157,9 +156,9 @@ pub(crate) fn command_named(name: &CStr) -> Option<ChromeCommand> {
         .map(|&(_, command)| command)
 }
 
-/// Translates [`ALLOWED`] command names to runtime IDs.
-/// Cached via [`OnceLock`] because CEF command IDs are unstable across Chromium
-/// versions, whereas string names provide a stable resolution ABI.
+/// Returns the runtime IDs of the [`ALLOWED`] command names. CEF's command IDs
+/// change between Chromium versions while the names stay stable. The IDs
+/// resolve once into a [`OnceLock`].
 fn allowed_ids() -> &'static [(c_int, ChromeCommand)] {
     static IDS: OnceLock<Vec<(c_int, ChromeCommand)>> = OnceLock::new();
     IDS.get_or_init(|| {
@@ -170,7 +169,8 @@ fn allowed_ids() -> &'static [(c_int, ChromeCommand)] {
     })
 }
 
-/// Resolves the dynamic ID range reserved for application-defined context menu items.
+/// Returns the ID range CEF reserves for context menu items the application
+/// defines.
 fn custom_context_ids() -> Option<(c_int, c_int)> {
     static RANGE: OnceLock<Option<(c_int, c_int)>> = OnceLock::new();
     *RANGE.get_or_init(|| {
@@ -181,23 +181,23 @@ fn custom_context_ids() -> Option<(c_int, c_int)> {
     })
 }
 
-/// Returns Chrome's quit command ID on macOS.
+/// Returns the ID of Chrome's macOS quit command.
 #[cfg(target_os = "macos")]
 fn exit_id() -> Option<c_int> {
     static ID: OnceLock<Option<c_int>> = OnceLock::new();
     *ID.get_or_init(|| tanso::id_for_command_id_name(c"IDC_EXIT"))
 }
 
-/// What Kurogane does with the command `id`.
+/// What Kurogane does with a command.
 enum Verdict {
-    /// An allowlisted command, which the application is asked about.
+    /// An allowlisted command the application is asked about.
     Ask(ChromeCommand),
-    /// A context menu item the application defined, which runs.
+    /// A context menu item the application defined. It runs.
     Run,
     Refuse,
 }
 
-/// What a Kurogane window does with the command `id`.
+/// Returns what a Kurogane window does with command `id`.
 fn verdict(id: c_int, disposition: WindowOpenDisposition) -> Verdict {
     if disposition != WindowOpenDisposition::CURRENT_TAB {
         return Verdict::Refuse;
@@ -211,8 +211,9 @@ fn verdict(id: c_int, disposition: WindowOpenDisposition) -> Verdict {
     Verdict::Refuse
 }
 
-/// Whether the application refuses `command` in `browser`, from a key
-/// shortcut or the context menu (`crate::context_menu`).
+/// Returns whether the application refuses `command` in `browser`. The
+/// command comes from a key shortcut or the context menu
+/// (`crate::context_menu`).
 pub(crate) fn refuses(app: &AppHandle, command: ChromeCommand, browser: Option<BrowserId>) -> bool {
     decide(app, command, browser) == CommandDecision::Refuse
 }
@@ -233,7 +234,7 @@ fn decide(app: &AppHandle, command: ChromeCommand, browser: Option<BrowserId>) -
             .get(id)
             .map(|state| state.metadata.browser_type)
     });
-    // Chromium's own browsers, DevTools' included, are not the application's
+    // Chromium's own browsers (DevTools' included) are not the application's
     if matches!(kind, Some(BrowserType::DevTools | BrowserType::ChromeUi)) {
         return CommandDecision::Default;
     }
@@ -248,9 +249,9 @@ fn decide(app: &AppHandle, command: ChromeCommand, browser: Option<BrowserId>) -
 }
 
 // Leave CEF's four `is_chrome_*` callbacks at their defaults. tanso returns
-// 0 for these callbacks, whereas CEF's C++ defaults return true. For a
-// Chrome-style window, this keeps the app menu items, page actions and
-// toolbar buttons hidden when Chromium creates them itself.
+// 0 for them where CEF's C++ defaults return true. That keeps the app menu
+// items, page actions and toolbar buttons of a Chrome-style window hidden
+// when Chromium creates them itself
 wrap_command_handler! {
     pub struct KuroganeCommandHandler {
         app: AppHandle,
@@ -277,7 +278,7 @@ wrap_command_handler! {
                     match decide(&self.app, command, browser_id) {
                         CommandDecision::Default => {
                             debug!("[Commands] {command:?} ({command_id}) runs");
-                            0 // Unhandled: CEF runs the command
+                            0 // Not handled; CEF runs the command
                         }
                         CommandDecision::Refuse => {
                             debug!("[Commands] {command:?} ({command_id}) refused by the application");
@@ -288,7 +289,7 @@ wrap_command_handler! {
                 Verdict::Run => 0,
                 Verdict::Refuse => {
                     debug!("[Commands] refused Chrome command {command_id} ({disposition:?})");
-                    1 // Handled: CEF drops the command
+                    1 // Handled; CEF drops the command
                 }
             }
         }

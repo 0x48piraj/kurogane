@@ -2,11 +2,11 @@
 
 use std::path::Path;
 
-/// Mirrors `src` into `dst`, reusing files where possible.
+/// Mirrors `src` into `dst` and reuses files where possible.
 ///
-/// A staged CEF runtime is hundreds of megabytes of read-only files already
-/// on disk. It is hard linked rather than copied. Across volumes and on
-/// filesystems without hard links each file falls back to a copy.
+/// A staged CEF runtime is a large tree of read-only files already on disk.
+/// It is hard linked rather than copied. Across volumes and on filesystems
+/// without hard links each file falls back to a copy.
 ///
 /// `keep` is called for every entry by name at each directory level.
 pub fn link_dir(src: &Path, dst: &Path, keep: &dyn Fn(&str) -> bool) -> std::io::Result<()> {
@@ -17,9 +17,9 @@ pub fn copy_dir(src: &Path, dst: &Path) -> std::io::Result<()> {
     copy_dir_filtered(src, dst, &|_| true)
 }
 
-/// Copies `src` into `dst`, leaving out every entry `keep` refuses.
+/// Copies `src` into `dst` without the entries `keep` refuses.
 ///
-/// `keep` is asked about every entry by name, at every level.
+/// `keep` is asked about every entry by name at every level.
 pub(crate) fn copy_dir_filtered(
     src: &Path,
     dst: &Path,
@@ -62,9 +62,9 @@ fn mirror_dir(
     Ok(())
 }
 
-/// Links one file into place, leaving an up-to-date destination alone.
+/// Links `src` into place at `dst` and leaves an up-to-date `dst` alone.
 ///
-/// Reuses the destination when its metadata matches the source.
+/// A destination whose metadata matches the source is up to date.
 fn link_file(src: &Path, dst: &Path) -> std::io::Result<()> {
     let source = std::fs::metadata(src)?;
 

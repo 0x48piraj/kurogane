@@ -1,9 +1,9 @@
 //! Linux backend for filesystem access confined beneath a root fd.
 //!
 //! Path resolution is performed beneath the root fd and never follows
-//! symlinks, magic links, absolute path escapes or mount points. On kernels
-//! with `openat2(2)`, lookups use `RESOLVE_BENEATH | RESOLVE_NO_MAGICLINKS |
-//! RESOLVE_NO_SYMLINKS | RESOLVE_NO_XDEV`, retrying a bounded number of
+//! symlinks, magic links, absolute path escapes or mount points. Lookups on
+//! kernels with `openat2(2)` use `RESOLVE_BENEATH | RESOLVE_NO_MAGICLINKS |
+//! RESOLVE_NO_SYMLINKS | RESOLVE_NO_XDEV` and retry a bounded number of
 //! times on `EAGAIN`; leaf opens of a mutation use the same rules. Entries
 //! that are mount roots are refused and omitted from listings.
 //!
@@ -45,11 +45,12 @@ const RESOLVE_NO_XDEV: u64 = 0x01;
 const RESOLVE_NO_MAGICLINKS: u64 = 0x02;
 const RESOLVE_NO_SYMLINKS: u64 = 0x04;
 const RESOLVE_BENEATH: u64 = 0x08;
-/// Mount points count as links and are never crossed, bind mounts included.
+/// Lookup rules under which mount points (bind mounts included) count as
+/// links and are never crossed.
 const RESOLVE: u64 =
     RESOLVE_BENEATH | RESOLVE_NO_MAGICLINKS | RESOLVE_NO_SYMLINKS | RESOLVE_NO_XDEV;
 
-/// `STATX_ATTR_MOUNT_ROOT` (Linux 5.8+), set when the entry is the root of a
+/// `STATX_ATTR_MOUNT_ROOT` (Linux 5.8+) set when the entry is the root of a
 /// mount.
 const STATX_ATTR_MOUNT_ROOT: u64 = 0x2000;
 
@@ -70,8 +71,8 @@ pub(super) fn open_root(path: &Path) -> io::Result<File> {
 pub(super) fn location(file: &File) -> io::Result<PathBuf> {
     let path = std::fs::read_link(format!("/proc/self/fd/{}", file.as_raw_fd()))?;
     // The kernel appends " (deleted)" to the last name of an object unlinked
-    // since it was opened. Such an object has no location: fail closed. A
-    // live object whose name really ends that way is itself at that path.
+    // since it was opened. Such an object has no location; fail closed. A
+    // live object whose name really ends that way is itself at that path
     if path.as_os_str().as_bytes().ends_with(b" (deleted)") {
         let object = file.metadata()?;
         let named = std::fs::symlink_metadata(&path)
@@ -86,7 +87,8 @@ pub(super) fn location(file: &File) -> io::Result<PathBuf> {
     Ok(path)
 }
 
-/// `/proc/self/fd` already names the path `object` was opened through.
+/// Returns the location of `object`. `/proc/self/fd` already names the path
+/// it was opened through.
 pub(super) fn object_location(
     _root: &File,
     _rel: &RelPath,
@@ -125,8 +127,8 @@ pub(super) fn open_dir(root: &File, rel: &RelPath) -> Result<File, FsError> {
     ) {
         Ok(fd) => Ok(File::from(fd)),
         // With O_DIRECTORY | O_NOFOLLOW a trailing symlink fails with ENOTDIR
-        // before the kernel reports the link. Look again, for metadata only,
-        // to tell a link (a denial) from a plain file (an I/O error)
+        // before the kernel reports the link. Look again for metadata only to
+        // tell a link (a denial) from a plain file (an I/O error)
         Err(FsError::Io(e)) if e.raw_os_error() == Some(libc::ENOTDIR) => match probe(root, rel) {
             Err(denied @ FsError::PathDenied(_)) => Err(denied),
             _ => Err(FsError::Io(e)),
@@ -155,7 +157,7 @@ pub(super) fn entries(dir: &File) -> io::Result<Vec<DirEntry>> {
             },
             _ => EntryKind::Other,
         };
-        // A mount point is a link to another filesystem: omitted like one
+        // A mount point is a link to another filesystem and is omitted like one
         match is_mount_root(dir.as_raw_fd(), &name) {
             Ok(false) => {}
             Ok(true) => continue,
@@ -326,7 +328,7 @@ fn walk(root: &File, rel: &RelPath, flags: c_int) -> Result<OwnedFd, FsError> {
     Ok(fd)
 }
 
-/// The mount id of `fd`, from `/proc/self/fdinfo`.
+/// Returns the mount id of `fd` from `/proc/self/fdinfo`.
 fn mount_id(fd: RawFd) -> io::Result<u64> {
     let info = std::fs::read_to_string(format!("/proc/self/fdinfo/{fd}"))?;
     info.lines()
@@ -344,7 +346,8 @@ fn same_mount(dir: RawFd, fd: RawFd) -> Result<(), FsError> {
     }
 }
 
-/// Whether `name` in `dirfd` is the root of a mount (without following it).
+/// Returns whether `name` in `dirfd` is the root of a mount (without
+/// following it).
 /// Kernels before 5.8 do not report it; their mutations of a mount point
 /// fail with `EBUSY` and their opens are refused by `RESOLVE_NO_XDEV`.
 fn is_mount_root(dirfd: RawFd, name: &CStr) -> io::Result<bool> {
@@ -369,7 +372,7 @@ fn is_mount_root(dirfd: RawFd, name: &CStr) -> io::Result<bool> {
             Err(err)
         };
     }
-    // SAFETY: statx succeeded, so it initialized `stx`
+    // SAFETY: a successful statx initialized `stx`
     let stx = unsafe { stx.assume_init() };
     Ok(stx.stx_attributes_mask & STATX_ATTR_MOUNT_ROOT != 0
         && stx.stx_attributes & STATX_ATTR_MOUNT_ROOT != 0)
@@ -385,10 +388,10 @@ fn openat(dirfd: RawFd, name: &CStr, flags: c_int, mode: mode_t) -> Result<Owned
     Ok(unsafe { OwnedFd::from_raw_fd(rc) })
 }
 
-/// `ELOOP` means a link was met (`RESOLVE_NO_SYMLINKS`, `O_NOFOLLOW`) and
-/// `EXDEV` that resolution tried to leave the root or cross a mount point
-/// (`RESOLVE_BENEATH`, `RESOLVE_NO_XDEV`). Both are confinement verdicts, not
-/// I/O failures.
+/// Returns the lookup failure `err` as an `FsError`. `ELOOP` means a link was
+/// met (`RESOLVE_NO_SYMLINKS`, `O_NOFOLLOW`) and `EXDEV` that resolution
+/// tried to leave the root or cross a mount point (`RESOLVE_BENEATH`,
+/// `RESOLVE_NO_XDEV`). Both are confinement verdicts rather than I/O failures.
 fn lookup_error(err: io::Error) -> FsError {
     match err.raw_os_error() {
         Some(libc::ELOOP | libc::EXDEV) => FsError::PathDenied(Denial::ObjectLocation),
@@ -396,8 +399,8 @@ fn lookup_error(err: io::Error) -> FsError {
     }
 }
 
-/// Requires a regular file, then clears the `O_NONBLOCK` that only kept
-/// `open` from waiting on a FIFO.
+/// Requires a regular file and clears the `O_NONBLOCK` that only kept `open`
+/// from waiting on a FIFO.
 fn regular(file: File) -> Result<File, FsError> {
     let file_type = file.metadata()?.file_type();
     if file_type.is_dir() {
@@ -406,7 +409,8 @@ fn regular(file: File) -> Result<File, FsError> {
     if !file_type.is_file() {
         return Err(io::Error::new(io::ErrorKind::InvalidInput, "not a regular file").into());
     }
-    // SAFETY: fcntl on a descriptor we own, with integer arguments only
+    // SAFETY: `file` owns an open descriptor and fcntl takes only integer
+    // arguments here
     let flags = unsafe { libc::fcntl(file.as_raw_fd(), libc::F_GETFL) };
     check(flags)?;
     // SAFETY: as above
@@ -415,7 +419,8 @@ fn regular(file: File) -> Result<File, FsError> {
     Ok(file)
 }
 
-/// The kind of `name` in `dirfd` without following it; `None` for a link.
+/// Returns the kind of `name` in `dirfd` without following it or `None` for
+/// a link.
 fn stat_kind(dirfd: RawFd, name: &CStr) -> io::Result<Option<EntryKind>> {
     let mut st = MaybeUninit::<libc::stat>::uninit();
     // SAFETY: `name` is NUL-terminated and `st` is writable storage for one `struct stat`
@@ -430,7 +435,7 @@ fn stat_kind(dirfd: RawFd, name: &CStr) -> io::Result<Option<EntryKind>> {
     if rc < 0 {
         return Err(io::Error::last_os_error());
     }
-    // SAFETY: fstatat returned success, so it initialized `st`
+    // SAFETY: a successful fstatat initialized `st`
     let mode = unsafe { st.assume_init() }.st_mode & libc::S_IFMT;
     Ok(match mode {
         libc::S_IFLNK => None,
@@ -512,11 +517,12 @@ fn require_openat2() -> Result<(), FsError> {
     }
 }
 
-/// Entry names and `d_type`s via `getdents64(2)`. End of directory is a zero
-/// byte count, which (unlike `readdir(3)`) never confuses a stale `errno`
-/// with an error.
+/// Returns the entry names and `d_type`s of `dir` from `getdents64(2)`. End
+/// of directory is a zero byte count; unlike `readdir(3)` it never confuses a
+/// stale `errno` with an error.
 fn read_dir_names(dir: &File) -> io::Result<Vec<(CString, u8)>> {
-    /// `struct linux_dirent64` holds d_ino u64, d_off i64, d_reclen u16, d_type u8, then the name
+    /// `struct linux_dirent64` holds d_ino u64, d_off i64, d_reclen u16 and
+    /// d_type u8 before the name.
     const RECLEN: usize = 16;
     const TYPE: usize = 18;
     const NAME: usize = 19;

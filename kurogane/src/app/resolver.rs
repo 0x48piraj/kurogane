@@ -1,4 +1,4 @@
-//! Internal frontend resolution logic.
+//! Resolves an application's frontend.
 
 use super::Source;
 
@@ -21,7 +21,7 @@ const APP_URL: &str = "app://app/index.html";
 
 /// Resolves a relative asset root against the enclosing application bundle.
 ///
-/// Relative paths use the bundled resource root when the bundle contains 'em.
+/// Relative paths use the bundled resource root when the bundle contains them.
 fn resolve_asset_root(dir: &Path) -> PathBuf {
     if dir.is_relative()
         && let Ok(Some(root)) = kurogane_layout::bundled_resource_root()
@@ -46,7 +46,7 @@ pub(crate) fn app_origin(source: &Source) -> Origin {
     }
 }
 
-/// Resolve the frontend for the browser process.
+/// Resolves the frontend for the browser process.
 pub(crate) fn resolve_for_process(source: &Source) -> Result<ResolvedFrontend, RuntimeError> {
     if !crate::runtime::is_browser_process() {
         return Ok(ResolvedFrontend {
@@ -58,13 +58,11 @@ pub(crate) fn resolve_for_process(source: &Source) -> Result<ResolvedFrontend, R
     resolve(source)
 }
 
-/// Resolve the frontend entrypoint.
+/// Resolves the frontend entry point `source` names.
 ///
-/// Priority:
-/// 1. Explicit URL  (App::url)
-/// 2. Explicit path (App::new)
-///
-/// Errors if no valid frontend is found.
+/// A URL from `App::url` must parse and loads as given. A directory from
+/// `App::new` resolves against the application bundle and serves its
+/// `index.html` from `app://app`. Fails when no valid frontend is found.
 pub(crate) fn resolve(source: &Source) -> Result<ResolvedFrontend, RuntimeError> {
     match source {
         Source::Url(url) => {
@@ -109,8 +107,8 @@ pub(crate) fn resolve(source: &Source) -> Result<ResolvedFrontend, RuntimeError>
                         source,
                     });
                 }
-                // Missing, a directory, or a link out of the root: the
-                // directory is there, its entrypoint is not
+                // The directory is there but its entry point is missing, a
+                // directory or a link out of the root
                 Err(_) => {
                     return Err(RuntimeError::EntrypointMissing(
                         root.as_path().to_path_buf(),
@@ -346,14 +344,14 @@ mod property_tests {
             let dir = tempfile::tempdir().unwrap();
             let mut path = dir.path().to_path_buf();
 
-            // create nested structure
+            // Create nested structure
             for i in 0..depth {
                 path = path.join(format!("dir{}", i));
             }
 
             std::fs::create_dir_all(&path).unwrap();
 
-            // must contain index.html
+            // Must contain index.html
             std::fs::write(path.join("index.html"), b"ok").unwrap();
 
             let source = Source::Path(path.clone());
@@ -380,7 +378,7 @@ mod property_tests {
 
             std::fs::create_dir_all(&path).unwrap();
 
-            // no index.html
+            // No index.html
 
             let source = Source::Path(path);
 
@@ -394,8 +392,9 @@ mod property_tests {
         #[test]
         fn prop_file_path_is_invalid_root(name in "[a-z]{1,8}") {
             let dir = tempfile::tempdir().unwrap();
-            // The prefix keeps the name off Windows' reserved device names (nul, con, aux, prn):
-            // writing to one succeeds without creating a file, and resolve reports it missing.
+            // The prefix keeps the name off Windows' reserved device names (nul,
+            // con, aux, prn). Writing to one succeeds without creating a file and
+            // resolve reports it missing
             let file = dir.path().join(format!("f{name}"));
 
             std::fs::write(&file, b"data").unwrap();
@@ -421,7 +420,7 @@ mod property_tests {
             std::fs::create_dir_all(&path).unwrap();
             std::fs::write(path.join("index.html"), b"ok").unwrap();
 
-            // introduce weird path
+            // Introduce weird path
             let weird = path.join(".").join("././");
 
             let source = Source::Path(weird);

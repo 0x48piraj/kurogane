@@ -6,13 +6,13 @@ use crate::ipc::browser_state::{ErrorCode, IpcError};
 
 type Callback<T> = Box<dyn FnOnce(Result<T, IpcError>) + Send>;
 
-/// The answer to one async request.
+/// Answer to one async request.
 ///
 /// Resolving it takes it; a request is answered once. A responder dropped
 /// without [`resolve`](Responder::resolve) rejects its promise. Every pending
 /// request settles.
 pub struct Responder<T> {
-    /// Taken by `resolve` or `map`; whatever `Drop` still finds, it rejects.
+    /// Taken by `resolve` or `map`; `Drop` rejects whatever it still finds.
     callback: Option<Callback<T>>,
     cancelled: Arc<AtomicBool>,
 }
@@ -28,7 +28,7 @@ impl<T: 'static> Responder<T> {
     }
 
     /// Creates a responder controlled by the shared `cancelled` flag.
-    /// Once it is set, [`resolve`](Self::resolve) sends nothing.
+    /// [`resolve`](Self::resolve) sends nothing once it is set.
     pub(crate) fn with_abort(callback: Callback<T>, cancelled: Arc<AtomicBool>) -> Self {
         Self {
             callback: Some(callback),
@@ -36,13 +36,13 @@ impl<T: 'static> Responder<T> {
         }
     }
 
-    /// Whether this responder has been cancelled.
-    /// Typically by an incoming RPC_CANCEL from the renderer.
+    /// Whether this responder has been canceled (typically by an incoming
+    /// RPC_CANCEL from the renderer).
     pub fn is_cancelled(&self) -> bool {
         self.cancelled.load(Ordering::SeqCst)
     }
 
-    /// Answers the request, unless it was cancelled meanwhile.
+    /// Answers the request unless it was canceled meanwhile.
     pub fn resolve(mut self, result: Result<T, IpcError>) {
         if let Some(callback) = self.callback.take() {
             if self.is_cancelled() {
@@ -53,14 +53,14 @@ impl<T: 'static> Responder<T> {
         }
     }
 
-    /// Transform the resolved value type.
+    /// Returns the responder as one taking `U` values that `f` maps to `T`.
     ///
     /// The returned responder chains through `f` before calling the original
-    /// callback. Useful for wrapping a typed `Responder<Res>` into a
-    /// `Responder<Vec<u8>>` at the serialisation boundary.
+    /// callback. A typed `Responder<Res>` becomes a `Responder<Vec<u8>>` this
+    /// way at the serialization boundary.
     ///
     /// The mapped responder shares the cancellation flag with the source.
-    /// Cancelling the source or the mapped responder cancels both.
+    /// Canceling the source or the mapped responder cancels both.
     pub fn map<U, F>(mut self, f: F) -> Responder<U>
     where
         U: 'static,
@@ -78,7 +78,8 @@ impl<T: 'static> Responder<T> {
 
 impl<T> Drop for Responder<T> {
     fn drop(&mut self) {
-        // The requester is gone, so there is no response to deliver
+        // A responder dropped unresolved rejects its call; a canceled call has
+        // no requester left to answer
         if let Some(cb) = self.callback.take()
             && !self.cancelled.load(Ordering::SeqCst)
         {
@@ -100,7 +101,7 @@ mod tests {
     type RecordingResults = Arc<Mutex<Vec<CallRecord>>>;
     type BinaryResults = Arc<Mutex<Vec<Result<Vec<u8>, IpcError>>>>;
 
-    /// Creates a responder that records callback invocations for assertions
+    /// Creates a responder that records callback invocations for assertions.
     fn recording_responder() -> (Responder<i32>, Arc<AtomicUsize>, RecordingResults) {
         let call_count = Arc::new(AtomicUsize::new(0));
         let results: RecordingResults = Arc::new(Mutex::new(Vec::new()));
@@ -165,7 +166,7 @@ mod tests {
             let _responder: Responder<i32> = Responder::new(Box::new(move |result| {
                 res.lock().unwrap().push(result);
             }));
-            // _responder dropped here
+            // The responder drops here
         }
         let r = results.lock().unwrap();
         assert!(
@@ -198,8 +199,8 @@ mod tests {
         assert!(results.lock().unwrap().is_empty());
     }
 
-    // Dropping a cancelled responder sends nothing: no rejection reaches a
-    // page that cancelled, or a document that replaced the requester
+    // Dropping a canceled responder sends nothing; no rejection reaches a
+    // page that canceled or a document that replaced the requester
     #[test]
     fn dropping_a_cancelled_responder_sends_nothing() {
         let call_count = Arc::new(AtomicUsize::new(0));
@@ -303,7 +304,7 @@ mod tests {
         assert!(mapped.is_cancelled());
     }
 
-    // A cancelled mapped responder skips transformation and callback delivery
+    // A canceled mapped responder skips transformation and callback delivery
     #[test]
     fn map_cancelled_responder_skips_transform() {
         let transform_calls = Arc::new(AtomicUsize::new(0));

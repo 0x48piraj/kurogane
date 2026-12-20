@@ -1,15 +1,16 @@
 //! Browser-side stream dispatch.
 //!
-//! Manages the lifecycle of incoming renderer streams, including creation,
-//! chunk delivery, completion, cancellation and cleanup of active streams.
-//! Each stream gets its own handler instance from the registered factory.
+//! Manages the lifecycle of incoming renderer streams (creation, chunk
+//! delivery, completion, cancellation and cleanup). Each stream gets its own
+//! handler instance from the registered factory.
 //!
 //! An open is answered before the handler can send. The answer is
 //! `STREAM_BROWSER_OPENED` once `on_open` accepts and `STREAM_BROWSER_ERROR`
 //! otherwise.
 //!
 //! Streams are scoped to the document that opened them. Only that document
-//! may send data, complete or cancel the stream, which closes with it.
+//! may send data, complete or cancel the stream. The stream closes with the
+//! document.
 //!
 //! Stream responders share stream state. Responses stop once the stream has
 //! ended or failed.
@@ -28,7 +29,7 @@ use crate::ipc::stream::{StreamEntry, StreamKey, StreamResponder, StreamSubsyste
 use crate::runtime::AppHandle;
 
 impl StreamSubsystem {
-    /// Handle a stream message arriving from the renderer (browser-side dispatch).
+    /// Handles a stream message from the renderer on the browser side.
     pub fn handle_browser(
         &self,
         app: &AppHandle,
@@ -51,8 +52,8 @@ impl StreamSubsystem {
         }
     }
 
-    /// Fails `key`'s stream with `error`, as a failing handler does. Its
-    /// handler is dropped without `on_error`, which reports only the page's
+    /// Fails `key`'s stream with `error` the way a failing handler does. Its
+    /// handler is dropped without `on_error`; that reports only the page's
     /// own failures.
     pub(crate) fn fail(&self, key: StreamKey, error: IpcError) {
         let Some(entry) = self.streams.lock().unwrap().remove(&key) else {
@@ -80,7 +81,7 @@ impl StreamSubsystem {
         payload: &[u8],
         ctx: IpcContext,
     ) -> bool {
-        // Streams another thread ended or failed are over: drop their handlers
+        // Streams another thread ended or failed are over; drop their handlers
         self.close_where(|_, entry| entry.is_closed());
 
         let stream_id = key.id;
@@ -177,7 +178,7 @@ impl StreamSubsystem {
             let _ = responder.error(e);
         }
         if failed || entry.is_closed() {
-            // Over already: a responder the handler kept stops here too
+            // Over already; a responder the handler kept stops here too
             entry.close();
             return true;
         }
@@ -206,7 +207,7 @@ impl StreamSubsystem {
         }));
 
         match data_result {
-            // Kept for the next chunk, unless the handler ended or failed the stream
+            // Kept for the next chunk unless the handler ended or failed the stream
             Ok(Ok(())) if !entry.is_closed() => {
                 self.streams.lock().unwrap().insert(key, entry);
             }
@@ -237,7 +238,7 @@ impl StreamSubsystem {
             return false;
         };
         if entry.is_closed() {
-            // Another thread ended or failed the stream: the page has its answer
+            // Another thread ended or failed the stream; the page has its answer
             return true;
         }
         let responder = entry.responder(&key);
@@ -247,8 +248,8 @@ impl StreamSubsystem {
         }));
 
         match end_result {
-            // The page's end is answered: by the handler's own end or error
-            // if it sent one, otherwise with an empty end
+            // The handler's own end or error answers the page's end; without
+            // one an empty end does
             Ok(Ok(())) => {
                 let _ = responder_clone.end("");
             }
@@ -261,7 +262,7 @@ impl StreamSubsystem {
                 let _ = responder_clone.error("handler panicked");
             }
         }
-        // The stream is consumed: a responder the handler kept stops here
+        // The stream is consumed; a responder the handler kept stops here
         entry.close();
 
         debug!("[Stream Browser] end stream_id={}", stream_id);

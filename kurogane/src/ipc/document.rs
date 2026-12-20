@@ -1,7 +1,7 @@
 //! Documents the browser exchanges messages with.
 //!
 //! A document is what one frame shows from its commit until the frame goes
-//! or another document commits in it. Its origin is read once, as it starts.
+//! or another document commits in it. Its origin is read once as it starts.
 //! What a document opens holds it and stops once it ends.
 
 use std::collections::HashMap;
@@ -14,7 +14,7 @@ use crate::acl::Origin;
 use crate::browser_registry::BrowserId;
 use crate::ipc::FrameId;
 
-/// Identity of a document, unique within the process.
+/// Process-unique identity of a document.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct DocumentKey(u64);
 
@@ -69,7 +69,7 @@ impl Document {
         &self.origin
     }
 
-    /// Returns whether the document still shows in its frame.
+    /// Whether the document still shows in its frame.
     pub(crate) fn is_live(&self) -> bool {
         self.live.load(Ordering::SeqCst)
     }
@@ -87,13 +87,13 @@ pub(crate) struct Documents {
 
 struct Current {
     document: Arc<Document>,
-    /// Whether the document's commit was seen, rather than only its messages.
+    /// Whether the document's commit was seen and not only its messages.
     committed: bool,
 }
 
 impl Documents {
-    /// Returns the document frame `id` shows, started from `frame`'s URL
-    /// when the frame is new. A frame that has gone shows none.
+    /// Returns the document frame `id` shows. A new frame starts one from
+    /// `frame`'s URL. A frame that has gone shows none.
     pub(crate) fn current(
         &self,
         frame: &Frame,
@@ -145,14 +145,14 @@ impl Documents {
         Some(ended.document)
     }
 
-    /// Ends the document of `frame`, which has gone. Returns it.
+    /// Ends the document of the gone `frame`. Returns it.
     pub(crate) fn frame_gone(&self, frame: &Frame) -> Option<Arc<Document>> {
         let ended = self.lock().remove(&FrameId::of(frame))?;
         ended.document.end();
         Some(ended.document)
     }
 
-    /// Ends every document of `browser`, which has closed. Returns them.
+    /// Ends every document of the closed `browser`. Returns them.
     pub(crate) fn browser_closed(&self, browser: BrowserId) -> Vec<Arc<Document>> {
         let mut ended = Vec::new();
         self.lock().retain(|_, current| {

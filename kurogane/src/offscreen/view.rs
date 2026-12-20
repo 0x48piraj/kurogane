@@ -22,23 +22,23 @@ pub(super) const SCALES: RangeInclusive<f64> = 0.01..=16.0;
 /// View an offscreen browser lays out and paints.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct View {
-    /// Surface width in pixels, the last one with any area.
+    /// Surface width in pixels (the last one with any area).
     width: u32,
-    /// Surface height in pixels, the last one with any area.
+    /// Surface height in pixels (the last one with any area).
     height: u32,
-    /// Surface has no area, which hides the browser.
+    /// Whether the surface has no area; an empty surface hides the browser.
     empty: bool,
     /// Device scale factor.
     scale: f64,
     /// Surface's top-left corner on the screen in pixels.
     origin: (i32, i32),
-    /// Visible as the host asked.
+    /// Whether the host shows the browser.
     visible: bool,
 }
 
 impl View {
-    /// View of a `width` by `height` pixel surface at `scale`, visible at the
-    /// screen's origin.
+    /// View of a `width` by `height` pixel surface at `scale` (visible at the
+    /// screen's origin).
     pub(crate) fn new(width: u32, height: u32, scale: f64) -> Self {
         let mut view = Self {
             width: 1,
@@ -52,8 +52,8 @@ impl View {
         view
     }
 
-    /// Sets the surface's size in pixels, each side cut to [`MAX_SIDE`]; one
-    /// without area keeps the layout and hides the browser.
+    /// Sets the surface's size in pixels with each side cut to [`MAX_SIDE`];
+    /// one without area keeps the layout and hides the browser.
     pub(crate) fn set_surface(&mut self, width: u32, height: u32) {
         if width > MAX_SIDE || height > MAX_SIDE {
             static WARNED: Once = Once::new();
@@ -90,7 +90,7 @@ impl View {
         self.scale
     }
 
-    /// Returns whether the browser paints, visible with a surface of some area.
+    /// Returns whether the browser paints (visible with a surface of some area).
     pub(crate) fn shown(&self) -> bool {
         self.visible && !self.empty
     }
@@ -103,8 +103,8 @@ impl View {
         )
     }
 
-    /// Returns the view's place on the screen in DIPs, the page's window as
-    /// `screenX` and `screenY` read it.
+    /// Returns the view's place on the screen in DIPs. It is the page's window
+    /// as `screenX` and `screenY` read it.
     pub(crate) fn screen_rect(&self) -> (i32, i32, i32, i32) {
         let (left, top) = self.origin;
         let dips = |pixels: i32| (f64::from(pixels) / self.scale).round() as i32;
@@ -118,19 +118,19 @@ impl View {
         let (left, top) = self.origin;
         if cfg!(target_os = "macos") {
             (
-                (f64::from(left) / self.scale).round() as i32 + x,
-                (f64::from(top) / self.scale).round() as i32 + y,
+                ((f64::from(left) / self.scale).round() as i32).saturating_add(x),
+                ((f64::from(top) / self.scale).round() as i32).saturating_add(y),
             )
         } else {
             (
-                left + (f64::from(x) * self.scale).round() as i32,
-                top + (f64::from(y) * self.scale).round() as i32,
+                left.saturating_add((f64::from(x) * self.scale).round() as i32),
+                top.saturating_add((f64::from(y) * self.scale).round() as i32),
             )
         }
     }
 }
 
-/// Returns the smallest whole number of DIPs, at least one, whose pixels at
+/// Returns the smallest whole number of DIPs (at least one) whose pixels at
 /// `scale` cover `pixels`. Chromium scales in `f32`
 /// (`gfx::ScaleToCeiledSize`).
 fn dip_extent(pixels: u32, scale: f64) -> i32 {
@@ -152,6 +152,13 @@ mod tests {
     use super::*;
 
     #[test]
+    fn screen_points_saturate_at_a_nonzero_origin() {
+        let mut view = View::new(100, 100, 1.0);
+        view.set_origin(50, 50);
+        assert_eq!(view.screen_point(i32::MAX, i32::MAX), (i32::MAX, i32::MAX));
+    }
+
+    #[test]
     fn whole_scales_divide_exactly() {
         assert_eq!(dip_extent(1920, 1.0), 1920);
         assert_eq!(dip_extent(1600, 2.0), 800);
@@ -159,7 +166,7 @@ mod tests {
 
     #[test]
     fn fractional_scales_take_the_smallest_covering_size() {
-        // 667 * 1.5 = 1000.5, ceiled to 1001
+        // 667 * 1.5 = 1000.5 ceils to 1001
         assert_eq!(dip_extent(1001, 1.5), 667);
         assert_eq!(dip_extent(1920, 1.25), 1536);
         assert_eq!(dip_extent(1001, 1.75), 572);
@@ -176,8 +183,8 @@ mod tests {
         let side = MAX_SIDE as i32;
         assert_eq!(View::new(u32::MAX, 100, 1.0).dip_size(), (side, 100));
         assert_eq!(View::new(100, u32::MAX, 1.0).dip_size(), (100, side));
-        // The largest surface at the smallest scale, a pixel being 100 DIPs
-        // and a frame rounding up
+        // The largest surface at the smallest scale where a pixel is 100 DIPs
+        // and a frame rounds up
         assert_eq!(dip_extent(MAX_SIDE, *SCALES.start()), 1_599_901);
     }
 

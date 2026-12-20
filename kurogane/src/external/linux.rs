@@ -3,9 +3,9 @@
 //! `xdg-open` picks the desktop's browser. It gets the URL as one argument,
 //! none of the application's input or output and no `LD_LIBRARY_PATH`. A
 //! bundle launcher's `KUROGANE_LD_LIBRARY_PATH` may point it at CEF's
-//! directory, whose libraries (`libEGL`, `libvulkan`) the browser must not
-//! load. A worker thread waits for it and leaves no finished `xdg-open`
-//! unreaped.
+//! directory. The browser must not load the libraries there (`libEGL`,
+//! `libvulkan`). A worker thread waits for it and leaves no finished
+//! `xdg-open` unreaped.
 
 use std::process::{Command, Stdio};
 

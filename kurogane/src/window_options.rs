@@ -3,7 +3,7 @@
 //! [`WindowOptions`] covers the start window
 //! ([`App::window`](crate::App::window)) and every window of
 //! [`AppInstance::create_window`](crate::AppInstance::create_window).
-//! [`WindowPlacement`] holds where one is, to open it there again.
+//! [`WindowPlacement`] holds where one is so it can open there again.
 
 use tanso::Rect;
 use serde::{Deserialize, Serialize};
@@ -14,14 +14,15 @@ use serde::{Deserialize, Serialize};
 ///
 /// Sizes and places are in density-independent pixels (DIP) which the
 /// display's scale turns into pixels. A size of 800 by 600 is 1200 by 900
-/// pixels on a display at 150%. A place is on the screen, from the top-left
-/// corner of the primary display.
+/// pixels on a display at 150%. A place is on the screen relative to the
+/// top-left corner of the primary display.
 ///
-/// A size and a place are the window's content, the area its page shows
-/// in, without the frame the system draws around it. Centring a window and
-/// keeping it on a display take the whole window, frame included, on
-/// Windows and macOS. Under X11 the window manager adds the frame once the
-/// window shows. There the content is centred and kept on the display.
+/// A size and a place are those of the window's content (the area its page
+/// shows in) without the frame the system draws around it. On Windows and
+/// macOS centering a window and keeping it on a display take the whole
+/// window including its frame. Under X11 the window manager adds the frame
+/// once the window shows. There the content is centered and kept on the
+/// display.
 ///
 /// ```no_run
 /// # use kurogane::{App, WindowOptions};
@@ -34,21 +35,21 @@ pub struct WindowOptions {
     name: Option<String>,
     title: Option<String>,
     size: Option<(u32, u32)>,
-    /// Where [`placement`](Self::placement) puts the window; its state went
-    /// to `state`, which a later [`state`](Self::state) replaces
+    /// Where [`placement`](Self::placement) puts the window. Its state goes
+    /// to `state`; a later [`state`](Self::state) replaces it.
     placement: Option<WindowPlacement>,
     min_size: Option<(u32, u32)>,
     state: WindowState,
 }
 
 impl WindowOptions {
-    /// A window titled after its page, 800 by 600 centred on the primary
-    /// display, shown normally.
+    /// A window titled after its page and shown normally at 800 by 600
+    /// centered on the primary display.
     pub fn new() -> Self {
         Self::default()
     }
 
-    /// The application's name for the window, never shown.
+    /// Application's name for the window. It never shows.
     /// [`WindowClosing::name`](crate::WindowClosing::name) gives it back as
     /// the window closes to keep its placement under.
     /// [`AppHandle::find_window_by_name`](crate::AppHandle::find_window_by_name)
@@ -61,7 +62,7 @@ impl WindowOptions {
         self
     }
 
-    /// The window's title, kept whatever title the page gives itself.
+    /// Window's title kept whatever title the page gives itself.
     /// Without one the window takes its page's title as a browser tab does.
     /// A page the window shows then names it in the taskbar and the window
     /// switcher.
@@ -70,16 +71,16 @@ impl WindowOptions {
         self
     }
 
-    /// The size of the window's content, the window centred on the primary
-    /// display and made to fit its work area.
-    /// [`placement`](Self::placement), when given, decides the size instead.
+    /// Size of the window's content. The window is centered on the primary
+    /// display and made to fit its work area. A given
+    /// [`placement`](Self::placement) decides the size instead.
     pub fn size(mut self, width: u32, height: u32) -> Self {
         self.size = Some((width, height));
         self
     }
 
     /// Opens the window as `placement` says. That is where it was the last
-    /// time ([`WindowClosing::placement`](crate::WindowClosing::placement)),
+    /// time ([`WindowClosing::placement`](crate::WindowClosing::placement))
     /// at its size and in its state. It decides the size over
     /// [`size`](Self::size) and sets the state as [`state`](Self::state)
     /// does. Of the two the later call holds. A place no display shows any
@@ -92,15 +93,15 @@ impl WindowOptions {
         self
     }
 
-    /// The size of content the user cannot make the window smaller than.
+    /// Size of content the user cannot make the window smaller than.
     /// A side of 0 leaves that side free.
     pub fn min_size(mut self, width: u32, height: u32) -> Self {
         self.min_size = Some((width, height));
         self
     }
 
-    /// How the window first shows. Opened maximized, minimized or
-    /// fullscreen, it restores to its size and place. Sets the state
+    /// How the window first shows. A window opened maximized, minimized or
+    /// fullscreen restores to its size and place. Sets the state
     /// [`placement`](Self::placement) sets. Of the two the later call holds.
     pub fn state(mut self, state: WindowState) -> Self {
         self.state = state;
@@ -115,8 +116,8 @@ impl WindowOptions {
         self.title.as_deref()
     }
 
-    // Sides were checked against i32::MAX by `problem`, before any window
-    // opens, so the casts below keep every value
+    // `problem` checks sides against i32::MAX before any window opens; the
+    // casts below keep every value
 
     pub(crate) fn requested_size(&self) -> Option<(i32, i32)> {
         match self.placement {
@@ -145,7 +146,7 @@ impl WindowOptions {
         self.state
     }
 
-    /// What makes these options impossible, if anything.
+    /// Returns what makes these options impossible when anything does.
     pub(crate) fn problem(&self) -> Option<&'static str> {
         let fits = |side: u32| i32::try_from(side).is_ok();
         if self.name.as_deref() == Some("") {
@@ -188,17 +189,17 @@ impl WindowOptions {
 /// [`WindowClosing::placement`](crate::WindowClosing::placement) gives one
 /// as a window closes. [`WindowOptions::placement`] opens a window as one
 /// says. Serialized with serde it is
-/// `{"x":200,"y":150,"width":900,"height":600,"state":"Maximized"}` in JSON,
-/// to keep with the application's settings.
+/// `{"x":200,"y":150,"width":900,"height":600,"state":"Maximized"}` in JSON.
+/// An application keeps it with its settings.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WindowPlacement {
-    /// The content's left edge, from the primary display's top-left corner.
+    /// Content's left edge relative to the primary display's top-left corner.
     pub x: i32,
-    /// The content's top edge.
+    /// Content's top edge.
     pub y: i32,
-    /// The content's width.
+    /// Content's width.
     pub width: u32,
-    /// The content's height.
+    /// Content's height.
     pub height: u32,
     /// How it shows.
     pub state: WindowState,
@@ -215,7 +216,7 @@ pub enum WindowState {
     Minimized,
     /// Maximized.
     Maximized,
-    /// Filling its display, without a frame.
+    /// Filling its display without a frame.
     Fullscreen,
     /// Not shown. A hidden window's browser keeps the application running
     /// as any open browser does.

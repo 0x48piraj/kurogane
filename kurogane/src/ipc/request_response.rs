@@ -16,13 +16,13 @@ use crate::runtime::AppHandle;
 pub type SyncHandler =
     Box<dyn Fn(&[u8], &AppHandle, IpcContext) -> Result<Vec<u8>, IpcError> + Send + Sync>;
 pub type AsyncHandler = Box<dyn Fn(&[u8], BinaryResponder, &AppHandle, IpcContext) + Send + Sync>;
-/// Responder of an async binary command, resolved with the reply's bytes
+/// Responder of an async binary command that resolves with the reply's bytes
 /// ([`App::async_binary_command`](crate::App::async_binary_command)).
 pub type BinaryResponder = Responder<Vec<u8>>;
 
-/// Unified request/response subsystem handling both JSON and Binary IPC.
+/// Unified request/response subsystem of both JSON and binary IPC.
 ///
-/// Access control happens before dispatch, in the router.
+/// Access control happens in the router before dispatch.
 pub struct RequestResponseSubsystem {
     pub sync_handlers: HashMap<String, SyncHandler>,
     pub async_handlers: HashMap<String, AsyncHandler>,
@@ -45,7 +45,7 @@ impl RequestResponseSubsystem {
         self.async_handlers.contains_key(command)
     }
 
-    /// Handle a request/response message arriving from the renderer (browser-side dispatch).
+    /// Handles a request/response message from the renderer on the browser side.
     pub fn handle_browser(
         &self,
         app: &AppHandle,
@@ -67,8 +67,8 @@ impl RequestResponseSubsystem {
         }
     }
 
-    /// Rejects the invocation with `error`, while the message is being
-    /// handled (so the frame still shows its sender).
+    /// Rejects the invocation with `error` while the message is handled and
+    /// the frame still shows its sender.
     pub(crate) fn reject(frame: &Frame, envelope: &Envelope, error: IpcError) {
         reply(
             frame,
@@ -140,8 +140,7 @@ impl RequestResponseSubsystem {
                 Err(_) => Err(IpcError::with_code("handler panicked", ErrorCode::Panic)),
             };
 
-            // Made while the browser handles the message, which the document
-            // sent
+            // Made while the browser handles the message the document sent
             reply(
                 frame,
                 document.frame(),
@@ -155,8 +154,8 @@ impl RequestResponseSubsystem {
         true
     }
 
-    /// Only the document that sent a request can cancel it; the pending
-    /// entry is keyed by it.
+    /// Cancels the request `envelope` names. Only the document that sent a
+    /// request can cancel it; the pending entry is keyed by that document.
     fn on_cancel(&self, envelope: &Envelope, ctx: IpcContext) -> bool {
         let key = PendingKey::new(ctx.document.key(), envelope.correlation_id as i32);
         self.pending.cancel(&key);
@@ -185,8 +184,8 @@ impl RequestResponseSubsystem {
         ctx: IpcContext,
     ) {
         if let Some(handler) = self.async_handlers.get(command) {
-            // A panicking handler drops its responder, which rejects the
-            // request; unwinding must not cross the CEF callback
+            // The responder a panicking handler drops rejects the request;
+            // unwinding must not cross the CEF callback
             if catch_unwind(AssertUnwindSafe(|| handler(data, responder, app, ctx))).is_err() {
                 debug!(
                     "[RequestResponse Browser] async handler '{}' panicked",

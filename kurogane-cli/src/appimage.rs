@@ -1,7 +1,7 @@
 //! Linux AppImage generation.
 //!
-//! This module constructs an AppDir around the canonical Kurogane
-//! bundle and uses linuxdeploy to produce the AppImage artifact.
+//! Constructs an AppDir around the canonical Kurogane bundle. linuxdeploy
+//! turns it into the AppImage artifact.
 
 use anyhow::{Context, Result, bail};
 use std::fs;
@@ -93,7 +93,7 @@ fn download(url: &str) -> Result<Vec<u8>> {
         .read_to_vec()?)
 }
 
-/// Downloads, caches and extracts the pinned linuxdeploy release, returning
+/// Downloads, caches and extracts the pinned linuxdeploy release and returns
 /// its extracted entry point.
 ///
 /// Downloads are verified against [`LINUXDEPLOY_DIGESTS`] before being written
@@ -103,7 +103,7 @@ fn download(url: &str) -> Result<Vec<u8>> {
 fn prepare_linuxdeploy(arch: &str) -> Result<PathBuf> {
     let tools = tools_dir()?;
 
-    // linuxdeploy
+    // Cached linuxdeploy AppImage and its extracted tree
     let path = tools.join(format!("linuxdeploy-{arch}.AppImage"));
     let tree = tools.join(format!("linuxdeploy-{arch}"));
     if !path.exists() {
@@ -283,7 +283,8 @@ fn desktop_string(value: &str) -> String {
     escaped
 }
 
-/// One value of a desktop entry list, whose separator it escapes too.
+/// Returns `value` as one item of a desktop entry list with the list
+/// separator escaped too.
 fn desktop_list_item(value: &str) -> String {
     desktop_string(value).replace(';', r"\;")
 }
@@ -437,7 +438,7 @@ pub fn build(
     let linuxdeploy = prepare_linuxdeploy(&arch)?;
 
     // Deploy external dependencies without relocating the canonical bundle;
-    // CEF stays in runtime/cef/, which the application loads by its path
+    // CEF stays in runtime/cef/ where the application loads it by its path
     let mut cmd = Command::new(&linuxdeploy);
     cmd.env("OUTPUT", &appimage_path);
     cmd.env("ARCH", &arch);
@@ -602,7 +603,7 @@ mod tests {
     fn desktop_contains_application_version() {
         let content = generate_desktop("myapp", "myapp", "1.0.0", &[], false, "myapp");
         assert!(content.contains("X-AppImage-Version=1.0.0"));
-        // Spec version, not app version; appimagetool validates this key
+        // Spec version rather than app version; appimagetool validates this key
         assert!(content.contains("Version=1.0\n"));
     }
 
@@ -678,7 +679,7 @@ mod tests {
         assert_eq!(desktop_string("tab\there"), r"tab\there");
         assert_eq!(desktop_exec("myapp"), "myapp");
         assert_eq!(desktop_exec("100%"), "100%%");
-        // Quoted, then escaped again as a string: a literal backslash is four
+        // Quoted then escaped again as a string; a literal backslash is four
         assert_eq!(desktop_exec("my app"), "\"my app\"");
         assert_eq!(desktop_exec("a$b"), r#""a\\$b""#);
         assert_eq!(desktop_exec(r"a\b"), r#""a\\\\b""#);

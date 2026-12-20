@@ -7,7 +7,7 @@
 //!
 //! - `apply_disabled` adds the switches that turn its sandbox off.
 //! - `preflight` checks that the sandbox is available before CEF starts.
-//! - `sandbox_info` returns the state CEF's entry points take, or null.
+//! - `sandbox_info` returns the state CEF's entry points take or null.
 
 use std::path::Path;
 
@@ -85,7 +85,7 @@ pub(crate) fn sandbox_overrides(flags: &ChromiumFlags, mode: SandboxMode) -> Vec
     }
 }
 
-/// Confirms the policy can be enforced before CEF starts.
+/// Confirms the policy can take effect before CEF starts.
 ///
 /// Runs in the browser process only.
 pub(crate) fn preflight(mode: SandboxMode, cef_root: &Path) -> Result<(), RuntimeError> {

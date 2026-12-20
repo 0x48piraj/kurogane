@@ -1,17 +1,19 @@
 //! Per-application runtime profile paths.
 //!
 //! An application's profile holds what its user would miss (cookies,
-//! storage, permissions). It lives in the local data directory, not in the
-//! cache that cleaners empty. Its name is derived from the application's
+//! storage, permissions). It lives in the local data directory rather than
+//! the cache that cleaners empty. Its name is derived from the application's
 //! identity and remains stable across executable moves and updates.
 
 use std::path::PathBuf;
 
 use crate::platform;
 
-/// Returns the directory of every application's profile, `kurogane/profiles`
-/// in the local data directory (`~/.local/share` on Linux,
-/// `~/Library/Application Support` on macOS, `%LOCALAPPDATA%` on Windows).
+/// Returns the directory of every application's profile.
+///
+/// It is `kurogane/profiles` in the local data directory (Linux
+/// `~/.local/share`, macOS `~/Library/Application Support`, Windows
+/// `%LOCALAPPDATA%`).
 pub fn profiles_root() -> PathBuf {
     platform::data_local_dir().join("kurogane").join("profiles")
 }
@@ -21,8 +23,8 @@ pub fn profile_dir(app_id: &str) -> PathBuf {
     profiles_root().join(sanitize_name(app_id))
 }
 
-/// Sanitizes a user-provided name into a filesystem-safe identifier.
-/// Returns "kurogane-app" when the input cannot be reduced to a valid name.
+/// Returns `name` as a filesystem-safe identifier or "kurogane-app" when it
+/// cannot be reduced to a valid name.
 pub fn sanitize_name(name: &str) -> String {
     // Windows reserved names
     const WINDOWS_RESERVED: &[&str] = &[
@@ -69,7 +71,7 @@ pub fn sanitize_name(name: &str) -> String {
     const MAX_LEN: usize = 64;
     sanitized = sanitized.chars().take(MAX_LEN).collect();
 
-    // Fallback if empty, or _ for aesthetics, again
+    // Fall back when empty or only underscores
     if sanitized.is_empty() || sanitized.chars().all(|c| c == '_') {
         return "kurogane-app".to_string();
     }

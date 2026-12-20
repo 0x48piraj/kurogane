@@ -1,4 +1,4 @@
-//! Pumps CEF from the application's own loop, without a scheduler.
+//! Pumps CEF from the application's own loop without a scheduler.
 //!
 //! CEF recommends its external message pump for an application that pumps
 //! it (cef_app.h, CefDoMessageLoopWork); this loop runs without one and
@@ -15,7 +15,7 @@ fn main() {
         .start()
         .expect("Kurogane failed to initialize");
 
-    let tick = Duration::from_millis(16); // optional
+    let tick = Duration::from_millis(16); // Optional
 
     while !kurogane.should_shutdown() {
         kurogane.pump();

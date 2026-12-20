@@ -1,8 +1,8 @@
 //! Editing keys of offscreen browsers on macOS.
 //!
 //! Blink binds the editing keys itself on Windows and Linux. On macOS they
-//! reach it through a view's responder chain, which an offscreen browser has
-//! no part in. Kurogane runs them once the page has let the key through.
+//! reach it through a view's responder chain. An offscreen browser has no part
+//! in that chain. Kurogane runs them once the page has let the key through.
 
 use tanso::*;
 

@@ -1,14 +1,15 @@
-//! The `fs.*` IPC command surface.
+//! `fs.*` IPC command surface.
 //!
 //! Each [`FsCommand`] has an async handler backed by a shared [`Filesystem`].
 //! Authorization uses `IpcContext::origin` and [`Filesystem::authorize`]; the
-//! origin is the sending document's, never accepted from the payload.
+//! origin is the sending document's and is never accepted from the payload.
 //!
 //! Operations run on a bounded `kurogane-fs` worker thread spawned on first
 //! use. File I/O never blocks the CEF UI thread. Requests are processed
 //! in submission order; a full queue is rejected with "filesystem is busy".
-//! If the thread cannot start, requests are rejected with "filesystem worker
-//! unavailable", never run where they arrived and the next one tries again.
+//! Requests are rejected with "filesystem worker unavailable" while the thread
+//! cannot start. They never run where they arrived; the next request tries to
+//! start the thread again.
 //!
 //! A request is admitted before its payload is copied or queued. An origin
 //! whose grants cannot perform the command gets [`ErrorCode::Capability`].
@@ -47,19 +48,20 @@ use crate::capability::policy::FsCommand;
 use crate::capability::safe::EntryKind;
 use crate::ipc::{AsyncHandler, BinaryResponder, ErrorCode, IpcError};
 
-/// How many operations may wait for the worker before new ones are refused.
+/// Number of operations that may wait for the worker before new ones are
+/// refused.
 const QUEUE_DEPTH: usize = 64;
 
 /// Operations one origin may have queued or running at once.
 const ORIGIN_IN_FLIGHT: usize = 16;
 
-/// The longest path a request may carry, in bytes.
+/// Longest path a request may carry in bytes.
 const MAX_PATH_BYTES: usize = 32 * 1024;
 
-/// The largest request other than `write_file`, in bytes.
+/// Largest request other than `write_file` in bytes.
 const MAX_REQUEST_BYTES: usize = 64 * 1024;
 
-/// One handler per `fs.*` command, all feeding one worker.
+/// Returns one handler per `fs.*` command. All of them feed one worker.
 pub(crate) fn handlers(filesystem: Filesystem) -> impl Iterator<Item = (FsCommand, AsyncHandler)> {
     let budget = Arc::new(Budget::for_limit(filesystem.max_file_size()));
     let worker = Arc::new(Worker {
@@ -74,7 +76,7 @@ pub(crate) fn handlers(filesystem: Filesystem) -> impl Iterator<Item = (FsComman
 
 fn handler(worker: Arc<Worker>, command: FsCommand) -> AsyncHandler {
     Box::new(move |data, responder, _app, ctx| {
-        // Refused requests are answered here, before anything is copied
+        // Refused requests are answered here before anything is copied
         let permit = match worker.admit(command, data, ctx.origin()) {
             Ok(permit) => permit,
             Err(refusal) => return responder.resolve(Err(refusal)),
@@ -89,7 +91,7 @@ fn handler(worker: Arc<Worker>, command: FsCommand) -> AsyncHandler {
     })
 }
 
-/// One queued operation, plain data. A refused job still reaches its
+/// One queued operation as plain data. A refused job still reaches its
 /// responder. Its permit returns its share of the budget when dropped.
 struct Job {
     command: FsCommand,
@@ -101,7 +103,7 @@ struct Job {
 
 impl Job {
     fn run(self, filesystem: &Filesystem) {
-        // Cancelled by the page or by navigation while queued: nobody waits
+        // Nobody waits for a job the page or a navigation canceled in the queue
         if self.responder.is_cancelled() {
             return;
         }
@@ -115,7 +117,8 @@ impl Job {
 
 struct Worker {
     filesystem: Arc<Filesystem>,
-    /// Set once the thread has started; until then every request tries
+    /// Sender to the worker thread once it has started. Until then every
+    /// request tries to start it.
     queue: OnceLock<SyncSender<Job>>,
     budget: Arc<Budget>,
 }
@@ -163,11 +166,11 @@ impl Worker {
     fn submit(&self, job: Job) {
         let queue = match self.queue.get() {
             Some(queue) => queue,
-            // Two first requests at once may both spawn: the worker whose
+            // Two first requests at once may both spawn; the worker whose
             // sender is not kept ends as soon as that sender drops
             None => match self.spawn() {
                 Ok(sender) => self.queue.get_or_init(|| sender),
-                // Never inline: the request arrived on the CEF UI thread
+                // The request arrived on the CEF UI thread and never runs inline
                 Err(e) => {
                     tracing::error!(
                         "cannot start the filesystem worker ({e}); fs.* requests fail until it starts"
@@ -193,8 +196,8 @@ impl Worker {
             .name("kurogane-fs".to_owned())
             .spawn(move || {
                 for job in jobs {
-                    // A panicking job drops its responder, which rejects the
-                    // request; the worker keeps serving the others
+                    // The responder a panicking job drops rejects the request;
+                    // the worker keeps serving the others
                     let _ = catch_unwind(AssertUnwindSafe(|| job.run(&filesystem)));
                 }
             })?;
@@ -216,7 +219,7 @@ struct BudgetState {
 }
 
 impl Budget {
-    /// Room for two maximal transfers plus small requests.
+    /// Budget with room for two maximal transfers plus small requests.
     fn for_limit(max_file_size: u64) -> Budget {
         let capacity = max_file_size
             .saturating_mul(2)
@@ -248,7 +251,7 @@ impl Budget {
     }
 }
 
-/// A request's share of the [`Budget`], returned when the request ends.
+/// A request's share of the [`Budget`] that returns when the request ends.
 struct Permit {
     budget: Arc<Budget>,
     origin: Origin,
@@ -330,7 +333,7 @@ fn run(auth: &AuthorizedFs<'_>, command: FsCommand, data: &[u8]) -> Result<Vec<u
     serde_json::to_vec(&response).map_err(IpcError::from)
 }
 
-/// Reads the path of a binary request from its UTF-8 bytes.
+/// Returns the UTF-8 `bytes` of a binary request as its path.
 fn binary_path(bytes: &[u8]) -> Result<PathBuf, IpcError> {
     std::str::from_utf8(bytes)
         .map(PathBuf::from)
@@ -366,7 +369,7 @@ fn parse<T: DeserializeOwned>(data: &[u8]) -> Result<T, IpcError> {
 mod tests {
     use super::*;
 
-    /// A `write_file` frame, built the way the bridge builds it.
+    /// Returns a `write_file` frame built the way the bridge builds it.
     fn frame(path: &str, contents: &[u8]) -> Vec<u8> {
         let mut out = u32::try_from(path.len()).unwrap().to_le_bytes().to_vec();
         out.extend_from_slice(path.as_bytes());
@@ -464,7 +467,7 @@ mod tests {
             IpcContext::new(Document::for_test(Origin::from_url(origin)), 0)
         }
 
-        /// Sends `request` to the handler for `command`; returns the answer
+        /// Sends `request` to the handler for `command`. Returns the answer
         /// and the name of the thread that produced it.
         fn send_on(
             handlers: &[(FsCommand, AsyncHandler)],

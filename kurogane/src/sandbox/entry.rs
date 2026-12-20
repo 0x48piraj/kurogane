@@ -1,14 +1,14 @@
 //! Entry points for CEF's Windows sandbox bootstrap.
 //!
-//! Chromium's sandbox is brokered by CEF's `bootstrap.exe`/`bootstrapc.exe`
-//! which loads the application DLL and calls one of the exported
-//! entry points defined by [`crate::sandbox_entry`].
+//! Chromium's sandbox is brokered by CEF's `bootstrap.exe` or
+//! `bootstrapc.exe`. The bootstrap loads the application DLL and calls one of
+//! the exported entry points defined by [`crate::sandbox_entry`].
 
 /// Declares the entry points CEF's sandbox bootstrap calls.
 ///
-/// Chromium's Windows sandbox is brokered by CEF's bootstrap executable, which
+/// Chromium's Windows sandbox is brokered by CEF's bootstrap executable. It
 /// loads the application as a DLL and calls `RunWinMain` (windowed) or
-/// `RunConsoleMain` (console). This macro writes both, handing the broker
+/// `RunConsoleMain` (console). This macro writes both; each hands the broker
 /// state to the runtime before running `entry`.
 ///
 /// Off Windows it expands to nothing but a signature check. The same source
@@ -30,8 +30,8 @@
 /// name = "myapp"
 /// ```
 ///
-/// The library is named apart from the binary because on Windows the two
-/// would otherwise write the same `.pdb`, which Cargo warns about. The
+/// The library is named apart from the binary because the two would
+/// otherwise write the same `.pdb` on Windows. Cargo warns about that. The
 /// bootstrap keeps the binary's name.
 ///
 /// ```no_run
@@ -57,7 +57,7 @@
 /// and `kurogane dev` then start the application through the bootstrap.
 /// `kurogane bundle` ships the bootstrap under the application's name.
 ///
-/// Invoke the macro once, at the crate root. A second invocation is a
+/// Invoke the macro once at the crate root. A second invocation is a
 /// duplicate symbol.
 #[macro_export]
 macro_rules! sandbox_entry {
@@ -81,8 +81,8 @@ macro_rules! sandbox_entry {
             sandbox_info: *mut ::core::ffi::c_void,
             version_info: *mut ::core::ffi::c_void,
         ) -> ::core::ffi::c_int {
-            // SAFETY: the pointers come from CEF and are passed unchanged to the
-            // runtime entry point.
+            // SAFETY: the pointers come from CEF and reach the runtime entry
+            // point unchanged
             unsafe { $crate::__private::enter(sandbox_info, version_info, $entry) }
         }
 
@@ -101,8 +101,8 @@ macro_rules! sandbox_entry {
             sandbox_info: *mut ::core::ffi::c_void,
             version_info: *mut ::core::ffi::c_void,
         ) -> ::core::ffi::c_int {
-            // SAFETY: the pointers come from CEF and are passed unchanged to the
-            // runtime entry point.
+            // SAFETY: the pointers come from CEF and reach the runtime entry
+            // point unchanged
             unsafe { $crate::__private::enter(sandbox_info, version_info, $entry) }
         }
     };

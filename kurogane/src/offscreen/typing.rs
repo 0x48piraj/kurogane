@@ -1,9 +1,9 @@
 //! Key and IME input to an offscreen browser.
 //!
 //! A key goes to CEF as each OS's own events make it. Windows and Linux read
-//! the virtual key and the native code, macOS the characters and the native
-//! code. Text of one UTF-16 unit follows the key-down as a character event;
-//! longer text is committed whole.
+//! the virtual key and the native code; macOS reads the characters and the
+//! native code. Text of one UTF-16 unit follows the key-down as a character
+//! event; longer text is committed whole.
 
 use std::os::raw::c_int;
 
@@ -12,8 +12,8 @@ use tanso::{CompositionUnderline, CompositionUnderlineStyle, KeyEvent, KeyEventT
 use crate::keyboard::{LogicalKey, PhysicalCode};
 use crate::keys::flag;
 
-/// A key for [`OffscreenBrowser::key_down`](crate::OffscreenBrowser::key_down)
-/// and [`key_up`](crate::OffscreenBrowser::key_up), by its place and its
+/// Key for [`OffscreenBrowser::key_down`](crate::OffscreenBrowser::key_down)
+/// and [`key_up`](crate::OffscreenBrowser::key_up) by its place and its
 /// meaning in the layout.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct KeyInput {
@@ -24,7 +24,7 @@ pub struct KeyInput {
 }
 
 impl KeyInput {
-    /// The key at `code` meaning `key` in the layout, typing nothing.
+    /// Key at `code` meaning `key` in the layout that types nothing.
     pub fn new(code: PhysicalCode, key: LogicalKey) -> Self {
         Self {
             code,
@@ -34,8 +34,8 @@ impl KeyInput {
         }
     }
 
-    /// Returns the key typing `text` when pressed, as the OS reports it with
-    /// the key. An empty text types nothing.
+    /// Returns the key typing `text` when pressed. `text` is what the OS
+    /// reports with the key. An empty text types nothing.
     pub fn text(self, text: impl Into<String>) -> Self {
         let text = text.into();
         Self {
@@ -49,35 +49,51 @@ impl KeyInput {
         Self { repeat, ..self }
     }
 
-    /// Returns CEF's events of pressing the key with the held `modifiers`.
+    /// Returns CEF's events of pressing the key with the held `modifiers`. A
+    /// modifier key holds its own flag in them like Chromium's own key events.
     pub(crate) fn press(&self, modifiers: u32) -> Press {
-        let units: Vec<u16> = self
-            .text
-            .as_deref()
-            .map_or_else(Vec::new, |text| text.encode_utf16().collect());
+        let modifiers = modifiers | self.modifier_flag();
         let down = self.event(KeyEventType::RAWKEYDOWN, modifiers);
-        match units.as_slice() {
-            [] => Press {
+        let ends_drag = self.key == LogicalKey::Escape;
+        let Some(text) = self.text.as_deref() else {
+            return Press {
                 down,
                 character: None,
                 commit: None,
-            },
-            &[unit] => Press {
+                ends_drag,
+            };
+        };
+        match single_unit(text) {
+            Some(unit) => Press {
                 character: Some(self.character_event(unit, modifiers)),
                 down,
                 commit: None,
+                ends_drag,
             },
-            _ => Press {
+            None => Press {
                 down,
                 character: None,
-                commit: self.text.clone(),
+                commit: Some(text.to_owned()),
+                ends_drag,
             },
         }
     }
 
-    /// Returns CEF's event of releasing the key with the held `modifiers`.
+    /// Returns CEF's event of releasing the key with the held `modifiers`. A
+    /// modifier key's own flag is gone from it.
     pub(crate) fn release(&self, modifiers: u32) -> KeyEvent {
-        self.event(KeyEventType::KEYUP, modifiers)
+        self.event(KeyEventType::KEYUP, modifiers & !self.modifier_flag())
+    }
+
+    /// Returns CEF's flag of the modifier the key is or 0 for any other key.
+    fn modifier_flag(&self) -> u32 {
+        match self.key {
+            LogicalKey::Shift => flag::SHIFT_DOWN,
+            LogicalKey::Control => flag::CONTROL_DOWN,
+            LogicalKey::Alt => flag::ALT_DOWN,
+            LogicalKey::Meta => flag::COMMAND_DOWN,
+            _ => 0,
+        }
     }
 
     /// Returns the key's event of `kind`.
@@ -124,18 +140,42 @@ impl KeyInput {
     }
 
     /// Returns the key's Windows virtual key. A keypad character has its
-    /// place's, any other letter or digit its own, a named key its name's and
-    /// the rest its place's in the US layout.
+    /// place's, any other letter or digit its own and a named key its name's.
+    /// Another character and a dead key have their place's in the calling
+    /// thread's keyboard layout on Windows and in the US layout elsewhere. CEF
+    /// reads the key through that Windows layout.
     fn virtual_key(&self) -> u32 {
         let from_key = match &self.key {
             LogicalKey::Character(_) if self.on_keypad() => None,
             LogicalKey::Character(text) => match text.as_bytes() {
                 &[c] if c.is_ascii_alphanumeric() => Some(u32::from(c.to_ascii_uppercase())),
-                _ => None,
+                _ => self.layout_virtual_key(),
             },
+            LogicalKey::Dead => self.layout_virtual_key(),
             named => named.virtual_key(),
         };
         from_key.or_else(|| self.code.us_virtual_key()).unwrap_or(0)
+    }
+
+    /// Returns the virtual key of the key's place in the calling thread's
+    /// keyboard layout or `None` for a place the layout lacks.
+    #[cfg(windows)]
+    fn layout_virtual_key(&self) -> Option<u32> {
+        use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+            GetKeyboardLayout, MAPVK_VSC_TO_VK_EX, MapVirtualKeyExW,
+        };
+
+        let scan = self.code.windows_scan_code()?;
+        // SAFETY: both calls take plain values
+        let key =
+            unsafe { MapVirtualKeyExW(u32::from(scan), MAPVK_VSC_TO_VK_EX, GetKeyboardLayout(0)) };
+        (key != 0).then_some(key)
+    }
+
+    /// Returns `None`; the US layout's place stands for every layout here.
+    #[cfg(not(windows))]
+    fn layout_virtual_key(&self) -> Option<u32> {
+        None
     }
 
     /// Returns whether the key sits on the keypad.
@@ -143,8 +183,8 @@ impl KeyInput {
         self.code.as_str().starts_with("Numpad")
     }
 
-    /// Returns CEF's flags of where the key sits, a side for a modifier and
-    /// the keypad for a keypad key.
+    /// Returns CEF's flags of where the key sits (a side for a modifier and
+    /// the keypad for a keypad key).
     fn location(&self) -> u32 {
         match self.code {
             PhysicalCode::ShiftLeft
@@ -166,7 +206,7 @@ impl KeyInput {
         let code = self.code.windows_scan_code().unwrap_or(0);
         #[cfg(target_os = "linux")]
         let code = self.code.xkb_keycode().unwrap_or(0);
-        // A Mac key without a code takes none of the Mac's, 0 being A's
+        // A Mac key without a code takes none of the Mac's since 0 is A's
         #[cfg(target_os = "macos")]
         let code = self.code.mac_keycode().unwrap_or(u16::MAX);
         c_int::from(code)
@@ -174,16 +214,20 @@ impl KeyInput {
 }
 
 /// CEF's events of a key press.
+#[derive(Clone, Debug)]
 pub(crate) struct Press {
     pub(crate) down: KeyEvent,
     /// Character event of text of one UTF-16 unit.
     pub(crate) character: Option<KeyEvent>,
-    /// Longer text, committed whole.
+    /// Longer text committed whole.
     pub(crate) commit: Option<String>,
+    /// Whether the key ends a drag under way in place of reaching the page.
+    /// Escape ends an OS's drag loop the same way.
+    pub(crate) ends_drag: bool,
 }
 
-/// Returns whether a key with `flags` is a system key, Cmd on macOS and Alt
-/// without Ctrl elsewhere.
+/// Returns whether a key with `flags` is a system key (Cmd on macOS and Alt
+/// without Ctrl elsewhere).
 fn system_key(flags: u32) -> bool {
     if cfg!(target_os = "macos") {
         flags & flag::COMMAND_DOWN != 0
@@ -192,7 +236,7 @@ fn system_key(flags: u32) -> bool {
     }
 }
 
-/// Returns the one UTF-16 unit `text` is made of, None for more or none.
+/// Returns the one UTF-16 unit `text` is made of or `None` for more or none.
 fn single_unit(text: &str) -> Option<u16> {
     let mut units = text.encode_utf16();
     match (units.next(), units.next()) {
@@ -207,17 +251,22 @@ pub(crate) const NO_RANGE: Range = Range {
     to: u32::MAX,
 };
 
-/// Returns the UTF-16 offset of byte offset `byte` into `text`, from the
-/// character boundary at or before it.
+/// Returns the UTF-16 offset of the character boundary at or before byte
+/// offset `byte` into `text`.
 fn utf16_offset(text: &str, byte: usize) -> u32 {
     let byte = text.floor_char_boundary(byte);
     u32::try_from(text[..byte].encode_utf16().count()).unwrap_or(u32::MAX)
 }
 
-/// Returns CEF's selection of a composition of `text` with the cursor as
-/// byte offsets `cursor`, at its end for none.
+/// Returns CEF's selection of a composition of `text` with the cursor at byte
+/// offsets `cursor` or at its end for `None`.
 pub(crate) fn preedit_selection(text: &str, cursor: Option<(usize, usize)>) -> Range {
     let (start, end) = cursor.unwrap_or((text.len(), text.len()));
+    let (start, end) = if start <= end {
+        (start, end)
+    } else {
+        (end, start)
+    };
     Range {
         from: utf16_offset(text, start),
         to: utf16_offset(text, end),
@@ -225,7 +274,7 @@ pub(crate) fn preedit_selection(text: &str, cursor: Option<(usize, usize)>) -> R
 }
 
 /// Returns the thin, black and solid underline across a composition of
-/// `text`, as an IME without styles of its own shows one.
+/// `text`. An IME without styles of its own shows the same.
 pub(crate) fn preedit_underline(text: &str) -> CompositionUnderline {
     CompositionUnderline {
         range: Range {
@@ -271,6 +320,12 @@ mod tests {
     }
 
     #[test]
+    fn escape_ends_a_drag_and_other_keys_reach_the_page() {
+        assert!(input(PhysicalCode::Escape, "Escape").press(0).ends_drag);
+        assert!(!input(PhysicalCode::KeyA, "a").text("a").press(0).ends_drag);
+    }
+
+    #[test]
     fn text_of_one_unit_is_a_character_event_and_longer_text_a_commit() {
         let a = input(PhysicalCode::KeyA, "a").text("a").press(0);
         assert_eq!(a.down.type_, KeyEventType::RAWKEYDOWN);
@@ -306,6 +361,33 @@ mod tests {
     }
 
     #[test]
+    fn a_modifier_key_holds_its_own_flag_while_down() {
+        let modifiers = [
+            (PhysicalCode::ShiftLeft, "Shift", flag::SHIFT_DOWN),
+            (PhysicalCode::ControlLeft, "Control", flag::CONTROL_DOWN),
+            (PhysicalCode::AltLeft, "Alt", flag::ALT_DOWN),
+            (PhysicalCode::MetaLeft, "Meta", flag::COMMAND_DOWN),
+        ];
+        for (code, name, own) in modifiers {
+            let key = input(code, name);
+            // A host may learn of the modifier after its key
+            assert_eq!(key.press(0).down.modifiers, own | flag::IS_LEFT, "{name}");
+            assert_eq!(key.release(own).modifiers, flag::IS_LEFT, "{name}");
+            // Other modifiers and locks stay as the host holds them
+            let held = flag::CAPS_LOCK_ON | (flag::SHIFT_DOWN & !own);
+            assert_eq!(
+                key.release(own | held).modifiers,
+                held | flag::IS_LEFT,
+                "{name}"
+            );
+        }
+        // Any other key carries the host's modifiers alone
+        let a = input(PhysicalCode::KeyA, "a");
+        assert_eq!(a.press(0).down.modifiers, 0);
+        assert_eq!(a.release(flag::SHIFT_DOWN).modifiers, flag::SHIFT_DOWN);
+    }
+
+    #[test]
     fn preedit_ranges_count_utf16_units() {
         // "aé😀" is 1 + 2 + 4 bytes and 1 + 1 + 2 units
         let text = "aé😀";
@@ -314,6 +396,8 @@ mod tests {
         assert_eq!(preedit_selection(text, Some((1, 3))), range(1, 2));
         // Inside a character counts from its start
         assert_eq!(preedit_selection(text, Some((2, 5))), range(1, 2));
+        // A reversed selection is normalized
+        assert_eq!(preedit_selection(text, Some((5, 1))), range(1, 2));
         assert_eq!(preedit_underline(text).range, range(0, 4));
     }
 }

@@ -18,7 +18,7 @@ const MARKER: &str = "# Added by the Kurogane installer";
 enum Outcome {
     Removed,
     Absent,
-    /// The file exists, but is not installer-owned.
+    /// The file exists but is not installer-owned.
     Foreign,
 }
 
@@ -75,7 +75,7 @@ fn fail(file: &Path, error: &io::Error, failed: &mut Vec<String>) {
     failed.push(tui::format_path(file));
 }
 
-/// Removes exact `line` entries in place, preserving the file itself.
+/// Removes exact `line` entries from `file` in place and keeps the file itself.
 fn strip_line(file: &Path, line: &str) -> io::Result<bool> {
     let text = match fs::read(file) {
         Ok(text) => text,

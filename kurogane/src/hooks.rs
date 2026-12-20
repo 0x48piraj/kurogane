@@ -4,8 +4,8 @@
 //! holds them; the running application's services only point to them. A hook
 //! may keep an [`AppHandle`]. The services every handle shares must not keep
 //! the hook in turn; neither would ever be released otherwise. CEF releases
-//! the spec when it shuts down, which ends the hooks and any handle they
-//! hold; a hook asked for after that is not there.
+//! the spec when it shuts down. That ends the hooks and any handle they hold;
+//! a hook asked for after that is not there.
 
 use crate::chrome_commands::{ChromeCommandRequest, CommandDecision};
 use crate::context_menu::{ContextMenu, ContextMenuCommand};
@@ -67,7 +67,7 @@ pub(crate) type TitleChangeHook = Box<dyn Fn(&TitleChange, &AppHandle) + Send + 
 /// stores.
 pub(crate) type FullscreenChangeHook = Box<dyn Fn(&FullscreenChange, &AppHandle) + Send + Sync>;
 
-/// The hooks the application registered.
+/// Hooks the application registered.
 #[derive(Default)]
 pub(crate) struct Hooks {
     pub new_window: Option<NewWindowHook>,

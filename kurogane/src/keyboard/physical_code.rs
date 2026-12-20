@@ -3,14 +3,14 @@
 // Generated from the W3C UI Events code and key value lists, keyboard-types
 // 0.8.3 and Chromium's dom_code_data.inc, dom_key_data.inc,
 // dom_us_layout_data.h, keyboard_code_conversion.cc and
-// keyboard_code_conversion_mac.mm at CEF 156's branch, with AppKit's and
-// HIToolbox's key character constants.
-// The native codes and virtual keys derive from Chromium, Copyright The
-// Chromium Authors, under a BSD-style license.
+// keyboard_code_conversion_mac.mm at CEF 156's branch. It also draws on
+// AppKit's and HIToolbox's key character constants. The native codes and
+// virtual keys derive from Chromium (Copyright The Chromium Authors) under a
+// BSD-style license
 
 use std::fmt;
 
-/// A key by its place on the keyboard, the same in every layout. Each is
+/// Key by its place on the keyboard (the same in every layout). Each is
 /// named by its W3C `KeyboardEvent.code` value
 /// (<https://w3c.github.io/uievents-code/>).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -455,7 +455,7 @@ impl PhysicalCode {
         Self::ZoomToggle,
     ];
 
-    /// Returns the W3C `KeyboardEvent.code` value.
+    /// Returns the code as its W3C `KeyboardEvent.code` value.
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Abort => "Abort",
@@ -677,7 +677,7 @@ impl PhysicalCode {
         }
     }
 
-    /// Returns the code of W3C value `value`, None for an unknown value.
+    /// Returns the code of W3C value `value` (None for an unknown value).
     pub fn from_w3c(value: &str) -> Option<Self> {
         Some(match value {
             "Abort" => Self::Abort,
@@ -900,9 +900,9 @@ impl PhysicalCode {
         })
     }
 
-    /// Returns the key of USB HID usage `usage`, its page in the high 16
-    /// bits (7 for a keyboard's keys, whose usages SDL's scancodes are);
-    /// None for a usage Chromium names no key for.
+    /// Returns the key of USB HID usage `usage` (None for a usage Chromium
+    /// names no key for). The page sits in the high 16 bits of `usage`; a
+    /// keyboard's keys are page 7 (the usages SDL's scancodes are).
     pub fn from_hid_usage(usage: u32) -> Option<Self> {
         Some(match usage {
             0x07009b => Self::Abort,
@@ -1106,57 +1106,54 @@ impl PhysicalCode {
         })
     }
 
-    /// Returns the key of Windows scan code `scan_code` (0xe000 with an
-    /// extended key), None for one Chromium names no key for.
-    #[cfg(target_os = "windows")]
-    pub(crate) fn from_windows_scan_code(scan_code: u16) -> Option<Self> {
+    /// Returns the key of Windows scan code `scan_code` (None for one
+    /// Chromium names no key for). An extended key's scan code carries 0xe000.
+    pub fn from_windows_scan_code(scan_code: u16) -> Option<Self> {
         NATIVE
             .iter()
             .find(|row| row.1 == scan_code && scan_code != 0)
             .map(|row| row.0)
     }
 
-    /// Returns the key of XKB keycode `keycode`, None for one Chromium names
-    /// no key for.
-    #[cfg(target_os = "linux")]
-    pub(crate) fn from_xkb_keycode(keycode: u16) -> Option<Self> {
+    /// Returns the key of XKB keycode `keycode` (None for one Chromium names
+    /// no key for). An XKB keycode is the Linux kernel's code plus 8.
+    pub fn from_xkb_keycode(keycode: u16) -> Option<Self> {
         NATIVE
             .iter()
             .find(|row| row.2 == keycode && keycode != 0)
             .map(|row| row.0)
     }
 
-    /// Returns the key of macOS virtual keycode `keycode`, None for one
-    /// Chromium names no key for.
-    #[cfg(target_os = "macos")]
-    pub(crate) fn from_mac_keycode(keycode: u16) -> Option<Self> {
+    /// Returns the key of macOS virtual keycode `keycode` (None for one
+    /// Chromium names no key for).
+    pub fn from_mac_keycode(keycode: u16) -> Option<Self> {
         NATIVE
             .iter()
             .find(|row| row.3 == keycode && keycode != NO_MAC_KEYCODE)
             .map(|row| row.0)
     }
 
-    /// Returns the key's row of native codes, None for a key Chromium names
-    /// no codes for.
+    /// Returns the key's row of native codes (None for a key Chromium names
+    /// no codes for).
     fn native(self) -> Option<&'static (PhysicalCode, u16, u16, u16, u16)> {
         NATIVE.iter().find(|row| row.0 == self)
     }
 
-    /// Returns the key's Windows scan code, 0xe000 with an extended key; None
-    /// for one Chromium names none for.
+    /// Returns the key's Windows scan code (None for one Chromium names none
+    /// for). An extended key's scan code carries 0xe000.
     #[cfg(target_os = "windows")]
     pub(crate) fn windows_scan_code(self) -> Option<u16> {
         self.native().map(|row| row.1).filter(|&code| code != 0)
     }
 
-    /// Returns the key's XKB keycode, None for one Chromium names none for.
+    /// Returns the key's XKB keycode (None for one Chromium names none for).
     #[cfg(target_os = "linux")]
     pub(crate) fn xkb_keycode(self) -> Option<u16> {
         self.native().map(|row| row.2).filter(|&code| code != 0)
     }
 
-    /// Returns the key's macOS virtual keycode, None for one Chromium names
-    /// none for.
+    /// Returns the key's macOS virtual keycode (None for one Chromium names
+    /// none for).
     #[cfg(target_os = "macos")]
     pub(crate) fn mac_keycode(self) -> Option<u16> {
         self.native()
@@ -1164,8 +1161,8 @@ impl PhysicalCode {
             .filter(|&code| code != NO_MAC_KEYCODE)
     }
 
-    /// Returns the key's Windows virtual key in the US layout, None for one
-    /// without.
+    /// Returns the key's Windows virtual key in the US layout (None for one
+    /// without).
     pub(crate) fn us_virtual_key(self) -> Option<u32> {
         self.native()
             .map(|row| u32::from(row.4))
@@ -1180,7 +1177,6 @@ impl fmt::Display for PhysicalCode {
 }
 
 /// macOS keycode Chromium gives a key the Mac lacks.
-#[cfg(target_os = "macos")]
 const NO_MAC_KEYCODE: u16 = 0xffff;
 
 /// Native codes of each key Chromium knows. A row holds the key, its

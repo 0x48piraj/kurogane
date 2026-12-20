@@ -2,8 +2,8 @@
 //!
 //! A template is a local path, a git URL or a cargo-generate shorthand such
 //! as `gh:owner/repository`. A git template renders from a snapshot of its
-//! default branch, refreshed on every run. Kurogane's own templates are git
-//! templates too.
+//! default branch. The snapshot is refreshed on every run. Kurogane's own
+//! templates are git templates too.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -57,7 +57,8 @@ pub fn generate_into_existing_dir(
     generate(reference, name, destination, answers, consent, true)
 }
 
-/// Regenerates a project in place, preserving its build artifacts.
+/// Regenerates the project in `project_dir` in place and keeps its build
+/// artifacts.
 pub fn regenerate_project(
     reference: &str,
     name: &str,
@@ -91,8 +92,8 @@ fn generate(
     cargo_generate::generate(args).with_context(|| format!("could not generate from {reference}"))
 }
 
-/// Returns where cargo-generate reads the template `reference`, a fresh
-/// snapshot for a git template.
+/// Returns where cargo-generate reads the template `reference` (a fresh
+/// snapshot for a git template).
 fn template_path(reference: &str, consent: Consent) -> Result<TemplatePath> {
     let cwd = std::env::current_dir().context("failed to read the current directory")?;
     let Some(url) = template_store::git_url(reference, &cwd) else {
@@ -117,8 +118,8 @@ fn template_path(reference: &str, consent: Consent) -> Result<TemplatePath> {
     })
 }
 
-/// Returns `path` as cargo-generate takes it, refusing one that is not UTF-8
-/// rather than reading another file.
+/// Returns `path` as cargo-generate takes it. A path that is not UTF-8 is
+/// refused rather than read as another file.
 fn values_file(path: &Path) -> Result<String> {
     path.to_str().map(str::to_owned).with_context(|| {
         format!(
@@ -128,7 +129,7 @@ fn values_file(path: &Path) -> Result<String> {
     })
 }
 
-/// Translates generation permissions into cargo-generate options.
+/// Returns `consent` as cargo-generate options.
 fn generation_mode(consent: Consent) -> GenerateArgs {
     GenerateArgs {
         silent: consent.non_interactive,
@@ -137,7 +138,7 @@ fn generation_mode(consent: Consent) -> GenerateArgs {
     }
 }
 
-/// Empties a project directory except its build directory, creating it when
+/// Empties `project_dir` except its build directory and creates it when
 /// missing.
 fn reset_project_dir(project_dir: &Path) -> Result<()> {
     if !project_dir.exists() {

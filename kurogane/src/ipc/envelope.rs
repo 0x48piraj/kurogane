@@ -31,14 +31,16 @@ pub const KNOWN_FLAGS: u8 = FLAG_OPAQUE_CONTEXT | FLAG_ANSWERS;
 pub const FLAG_ANSWERS: u8 = 0x02;
 
 /// Fixed-size envelope header (9 bytes).
-/// version (1) | subsystem (1) | opcode (1) | flags (1) | correlation_id (4 LE u32) | payload_kind (1)
+///
+/// Its fields in byte order are version (1), subsystem (1), opcode (1),
+/// flags (1), correlation_id (4 as a little-endian u32) and payload_kind (1).
 pub const ENVELOPE_SIZE: usize = 9;
 
 /// Protocol subsystem identifiers.
 pub const SUB_RPC: u8 = 0;
 pub const SUB_EVENT: u8 = 1;
 pub const SUB_STREAM: u8 = 2;
-/// Several messages in one (`ipc::batch`), of any subsystem.
+/// Several messages of any subsystem in one (`ipc::batch`).
 pub const SUB_BATCH: u8 = 3;
 
 /// A batch's only opcode. Its correlation id counts the page's messages it
@@ -75,8 +77,8 @@ pub const STREAM_BROWSER_END: u8 = 6;
 /// Fails the stream or refuses its open; the payload is an error payload
 /// ([`encode_error_payload`]).
 pub const STREAM_BROWSER_ERROR: u8 = 7;
-/// The handler accepted the open; empty payload. Sent before anything else
-/// of the stream.
+/// The handler accepted the open; the payload is empty. It is sent before
+/// anything else of the stream.
 pub const STREAM_BROWSER_OPENED: u8 = 8;
 
 /// Payload encoding identifiers.
@@ -85,7 +87,7 @@ pub const PAYLOAD_STRING: u8 = 1;
 pub const PAYLOAD_BINARY: u8 = 2;
 pub const PAYLOAD_JSON: u8 = 3;
 
-/// Encodes an envelope into its serialized wire representation.
+/// Returns `envelope` as its serialized wire representation.
 #[inline]
 pub fn encode_envelope_bytes(envelope: &Envelope) -> [u8; ENVELOPE_SIZE] {
     let mut buf = [0u8; ENVELOPE_SIZE];
@@ -129,14 +131,15 @@ pub const MAX_CMD_LEN: usize = u16::MAX as usize;
 
 /// Most bytes of data one message from a page carries. A larger argument,
 /// stream chunk or result is refused before it is read; a stream carries
-/// more. One message moves no faster past a few dozen MiB.
+/// more. A single larger message would gain nothing over a stream.
 pub const MESSAGE_MAX: usize = 64 << 20;
 
-/// Why a page's message past [`MESSAGE_MAX`] is refused, as the page reads it.
+/// Why a page's message past [`MESSAGE_MAX`] is refused in the words the page
+/// reads.
 pub const MESSAGE_TOO_LARGE: &str = "one message carries at most 64 MiB; send more as a stream";
 
-/// Most payload bytes the browser reads of a page's message, its data within
-/// [`MESSAGE_MAX`] behind the longest command header.
+/// Most payload bytes the browser reads of a page's message. Its data stays
+/// within [`MESSAGE_MAX`] behind the longest command header.
 pub const PAGE_PAYLOAD_MAX: usize = MESSAGE_MAX + 2 + MAX_CMD_LEN;
 
 /// Encodes a command payload.
@@ -153,7 +156,7 @@ pub fn encode_cmd_payload(cmd: &str, data: &[u8]) -> Option<Vec<u8>> {
     }
 
     let mut buf = Vec::with_capacity(2 + cmd_bytes.len() + data.len());
-    // Narrowing is safe: bounded by MAX_CMD_LEN on the line above.
+    // Narrowing is safe; the check above bounds the length by MAX_CMD_LEN
     let cmd_len = cmd_bytes.len() as u16;
     buf.extend_from_slice(&cmd_len.to_le_bytes());
     buf.extend_from_slice(cmd_bytes);
@@ -187,7 +190,7 @@ pub fn encode_error_payload(code: i32, message: &str) -> Vec<u8> {
 }
 
 /// Decodes an error payload. A payload too short to hold a code is all
-/// message, with code `0`.
+/// message and has code `0`.
 pub fn decode_error_payload(payload: &[u8]) -> (i32, std::borrow::Cow<'_, str>) {
     match payload.split_first_chunk::<4>() {
         Some((code, message)) => (i32::from_le_bytes(*code), String::from_utf8_lossy(message)),
@@ -199,7 +202,7 @@ pub fn decode_error_payload(payload: &[u8]) -> (i32, std::borrow::Cow<'_, str>) 
 mod tests {
     use super::*;
 
-    // Envelope encode / parse roundtrip: encoding then parsing an envelope reproduces the original
+    // Encoding then parsing an envelope reproduces the original
     #[test]
     fn envelope_roundtrip_minimal() {
         let env = Envelope {
@@ -229,7 +232,7 @@ mod tests {
         assert_eq!(PAGE_PAYLOAD_MAX, MESSAGE_MAX + 2 + MAX_CMD_LEN);
     }
 
-    // Trailing bytes after the 9-byte header are returned as the remaining slice.
+    // Trailing bytes after the 9-byte header are returned as the remaining slice
     #[test]
     fn envelope_roundtrip_with_payload() {
         let env = Envelope {
@@ -323,14 +326,14 @@ mod tests {
             payload_kind: 0,
         };
         let buf = encode_envelope_bytes(&env);
-        // bytes 4..8 should be LE encoding of 0x01020304
+        // Bytes 4..8 should be the LE encoding of 0x01020304
         assert_eq!(buf[4], 0x04);
         assert_eq!(buf[5], 0x03);
         assert_eq!(buf[6], 0x02);
         assert_eq!(buf[7], 0x01);
     }
 
-    // Header fields occupy their documented byte positions.
+    // Header fields occupy their documented byte positions
     #[test]
     fn envelope_header_layout() {
         let env = Envelope {
@@ -378,7 +381,7 @@ mod tests {
     #[test]
     fn parse_envelope_exactly_envelope_size_returns_none_for_wrong_version() {
         let mut buf = [0u8; ENVELOPE_SIZE];
-        buf[0] = ENVELOPE_VERSION + 1; // wrong version
+        buf[0] = ENVELOPE_VERSION + 1; // Wrong version
         assert!(parse_envelope(&buf).is_none());
     }
 
@@ -474,15 +477,15 @@ mod tests {
         assert_eq!(buf[1], 0, "high byte of command length");
     }
 
-    // Wire format: [cmd_len:u16 LE][cmd_bytes][data_bytes]
+    // Wire format is [cmd_len:u16 LE][cmd_bytes][data_bytes]
     #[test]
     fn cmd_payload_wire_format_concatenation() {
         let cmd = "X";
         let data = b"YZ";
         let buf = encode_cmd_payload(cmd, data).expect("test command fits in u16");
         assert_eq!(&buf[0..2], &[1, 0]); // cmd_len = 1
-        assert_eq!(buf[2], b'X'); // cmd byte
-        assert_eq!(&buf[3..], b"YZ"); // data bytes
+        assert_eq!(buf[2], b'X'); // Command byte
+        assert_eq!(&buf[3..], b"YZ"); // Data bytes
     }
 
     // Zero-length payload cannot contain a command header
@@ -523,7 +526,7 @@ mod tests {
         let mut buf = [0u8; 4];
         buf[0] = 2; // cmd_len = 2
         buf[1] = 0;
-        buf[2] = 0xFF; // invalid UTF-8
+        buf[2] = 0xFF; // Invalid UTF-8
         buf[3] = 0xFE;
         assert!(decode_cmd_payload(&buf).is_none());
     }
@@ -566,7 +569,8 @@ mod tests {
         assert_eq!(decoded.payload_kind, 0xFF);
     }
 
-    // Flags field with high bit set (0x80); currently unused by dispatch but must survive the wire format
+    // Flags field with high bit set (0x80); currently unused by dispatch but
+    // must survive the wire format
     #[test]
     fn envelope_flags_high_bit_set() {
         let env = Envelope {
@@ -628,7 +632,7 @@ mod tests {
             subsystem: SUB_RPC,
             opcode: RPC_INVOKE,
             flags: 0,
-            correlation_id: 0x01020304, // little-endian
+            correlation_id: 0x01020304, // Little-endian
             payload_kind: PAYLOAD_EMPTY,
         };
         let buf = encode_envelope_bytes(&env);
@@ -638,7 +642,7 @@ mod tests {
         assert_eq!(buf[7], 0x01);
     }
 
-    // Both empty: header is [0x00, 0x00]; no command or data bytes
+    // Both empty; the header is [0x00, 0x00] with no command or data bytes
     #[test]
     fn cmd_payload_empty_command_and_data() {
         let buf = encode_cmd_payload("", b"").expect("test command fits in u16");
@@ -662,7 +666,7 @@ mod tests {
     }
 
     // A command longer than the u16 wire-format limit cannot be represented
-    // without truncation, encoding must reject it rather than wrap the length
+    // without truncation; encoding must reject it rather than wrap the length
     #[test]
     fn cmd_payload_rejects_command_past_the_limit() {
         let cmd = "x".repeat(MAX_CMD_LEN + 1);
@@ -700,7 +704,7 @@ mod tests {
     #[test]
     fn decode_cmd_payload_length_header_corrupt() {
         let mut buf = vec![0u8; 2 + 5]; // 7 bytes total
-        buf[0..2].copy_from_slice(&100u16.to_le_bytes()); // claims 100 bytes
+        buf[0..2].copy_from_slice(&100u16.to_le_bytes()); // Claims 100 bytes
         buf[2..7].copy_from_slice(b"hello");
         assert!(decode_cmd_payload(&buf).is_none());
     }
@@ -714,8 +718,8 @@ mod tests {
         assert_eq!(rest, b"trailing");
     }
 
-    // Each stream message has an opcode of its own: the renderer tells an
-    // open's acknowledgement from an end by the opcode alone
+    // Each stream message has an opcode of its own; the renderer tells an
+    // open's acknowledgment from an end by the opcode alone
     #[test]
     fn stream_opcodes_are_distinct() {
         let opcodes = [
@@ -740,7 +744,7 @@ mod property_tests {
     use proptest::prelude::*;
 
     proptest! {
-        // Property: encoding and then parsing an envelope preserves all fields
+        // Encoding and then parsing an envelope preserves all fields
         #[test]
         fn prop_envelope_roundtrip(
             subsystem in prop_oneof![
@@ -768,7 +772,7 @@ mod property_tests {
             prop_assert!(rest.is_empty());
         }
 
-        // Property: parsing always fails for inputs shorter than ENVELOPE_SIZE.
+        // Parsing always fails for inputs shorter than ENVELOPE_SIZE
         #[test]
         fn prop_envelope_truncated_always_none(
             len in 0usize..ENVELOPE_SIZE,
@@ -777,7 +781,7 @@ mod property_tests {
             prop_assert!(parse_envelope(&buf).is_none());
         }
 
-        // Property: parsing rejects any envelope with an unsupported version.
+        // Parsing rejects any envelope with an unsupported version
         #[test]
         fn prop_envelope_wrong_version_always_none(
             version in (0u8..=0xFF).prop_filter("exclude valid version", |v| *v != ENVELOPE_VERSION),
@@ -787,7 +791,7 @@ mod property_tests {
             prop_assert!(parse_envelope(&buf).is_none());
         }
 
-        // Property: encoding and then decoding a command payload preserves its contents.
+        // Encoding and then decoding a command payload preserves its contents
         #[test]
         fn prop_cmd_payload_roundtrip(
             cmd in "[a-zA-Z0-9_]{0,1000}",
@@ -800,7 +804,7 @@ mod property_tests {
             prop_assert_eq!(decoded_data, &data[..]);
         }
 
-        // Property: the encoded length header always matches the command length.
+        // The encoded length header always matches the command length
         #[test]
         fn prop_cmd_payload_length_header_matches_command(
             cmd in "[a-z]{1,500}",
@@ -810,7 +814,7 @@ mod property_tests {
             prop_assert_eq!(header as usize, cmd.len());
         }
 
-        // Property: decoding always fails for inputs shorter than the length header
+        // Decoding always fails for inputs shorter than the length header
         #[test]
         fn prop_cmd_payload_decode_short_always_none(
             len in 0usize..2,
@@ -819,7 +823,7 @@ mod property_tests {
             prop_assert!(decode_cmd_payload(&buf).is_none());
         }
 
-        // Property: an encoded error payload decodes to the same code and message.
+        // An encoded error payload decodes to the same code and message
         #[test]
         fn prop_error_payload_roundtrip(code in i32::MIN..=i32::MAX, message in ".{0,200}") {
             let payload = encode_error_payload(code, &message);

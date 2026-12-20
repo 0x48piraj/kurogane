@@ -12,20 +12,21 @@ use super::macos as platform;
 
 /// GPU backend selection strategy.
 ///
-/// Pass to App::gpu_mode to control how Chromium selects its rendering backend (default = GpuMode::Auto).
+/// `App::gpu_mode` takes it to choose how Chromium selects its rendering
+/// backend. The default is `GpuMode::Auto`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum GpuMode {
-    /// Automatically select a backend
+    /// Backend selected automatically.
     #[default]
     Auto,
 
-    /// Use hardware acceleration
+    /// Hardware acceleration.
     Hardware,
 
-    /// Use SwiftShader software rendering
+    /// SwiftShader software rendering.
     Software,
 
-    /// Disable GPU entirely. No canvas acceleration, no WebGL
+    /// GPU disabled entirely with no canvas acceleration and no WebGL.
     Disabled,
 }
 
@@ -36,7 +37,8 @@ enum ResolvedGpuMode {
     Disabled,
 }
 
-/// Apply Chromium command-line flags for the configured GPU mode
+/// Applies Chromium command-line flags for the GPU mode `requested` resolves
+/// to in this environment.
 pub(crate) fn apply_gpu_flags(flags: &mut ChromiumFlags, requested: GpuMode) {
     let env = RenderingEnvironment::detect();
 

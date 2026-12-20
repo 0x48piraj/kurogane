@@ -16,7 +16,7 @@ use kurogane::{App, AppHandle, AppInstance, BrowserBounds, IpcError, PumpRequest
 #[cfg(target_os = "macos")]
 pub use pump_timer::PumpTimer;
 
-/// Longest wait between two pumps, cefclient's kMaxTimerDelay.
+/// Longest wait between two pumps (cefclient's kMaxTimerDelay).
 ///
 /// CEF does not promise to ask again after every pump.
 const MAX_PUMP_DELAY: Duration = Duration::from_millis(1000 / 30);
@@ -35,7 +35,7 @@ pub fn start(
     start_app(app(), wake)
 }
 
-/// Returns the application of the page and its commands, not yet started.
+/// Returns the unstarted application of the page and its commands.
 pub fn app() -> App {
     App::new("embedding/frontend")
         .command("host.ping", ping)
@@ -91,10 +91,10 @@ fn report(what: String, _: &AppHandle) -> Result<(), IpcError> {
 
 /// When Chromium next needs a pump.
 ///
-/// The earliest deadline Chromium asked for, never later than
-/// [`MAX_PUMP_DELAY`] after the last pump. A pump never runs inside another;
-/// a toolkit's callbacks can run inside one. Lives on the thread that started
-/// Kurogane.
+/// It holds the earliest deadline Chromium asked for. That deadline is never
+/// later than [`MAX_PUMP_DELAY`] after the last pump. A pump never runs inside
+/// another; a toolkit's callbacks can run inside one. The schedule lives on the
+/// thread that started Kurogane.
 pub struct PumpSchedule {
     /// Deadlines the scheduler sends from any thread.
     requests: Receiver<Instant>,
@@ -108,7 +108,7 @@ impl PumpSchedule {
     fn new(requests: Receiver<Instant>) -> Self {
         Self {
             requests,
-            // At once, for requests that came before the host's loop ran
+            // At once for requests that came before the host's loop ran
             next: Cell::new(Instant::now()),
             pumping: Cell::new(false),
         }
@@ -127,7 +127,7 @@ impl PumpSchedule {
         self.next().saturating_duration_since(Instant::now())
     }
 
-    /// Returns the wait in whole milliseconds, rounded up so the loop never
+    /// Returns the wait in whole milliseconds rounded up so the loop never
     /// wakes before the pump is due.
     pub fn wait_ms(&self) -> u32 {
         u32::try_from(self.wait().as_nanos().div_ceil(1_000_000)).unwrap_or(u32::MAX)
@@ -138,7 +138,7 @@ impl PumpSchedule {
         Instant::now() >= self.next()
     }
 
-    /// Returns whether a pump runs now.
+    /// Whether a pump runs now.
     pub fn is_pumping(&self) -> bool {
         self.pumping.get()
     }

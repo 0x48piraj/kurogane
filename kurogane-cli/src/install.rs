@@ -1,8 +1,8 @@
-//! The CEF the project's application loads.
+//! CEF the project's application loads.
 //!
-//! Finds it where the application does, in the runtime `CEF_PATH` names or
-//! else in tanso's shared installation, verifies it and installs the
-//! project's CEF version when the installation is missing or unverified.
+//! Finds it where the application does (the runtime `CEF_PATH` names or else
+//! tanso's shared installation). Verifies it and installs the project's CEF
+//! version when the installation is missing or unverified.
 
 use std::fmt::{self, Display};
 use std::path::{Path, PathBuf};
@@ -15,14 +15,14 @@ use thiserror::Error;
 
 use crate::tui;
 
-/// CEF's licence and the credits of the code it bundles, which every bundle
-/// passes on; a complete installation has them.
+/// CEF's license and the credits of the code it bundles. Every bundle passes
+/// them on; a complete installation has them.
 pub(crate) const NOTICES: &[&str] = &["LICENSE.txt", "CREDITS.html"];
 
 /// Where the CEF the application loads comes from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum CefSource {
-    /// The runtime `CEF_PATH` names.
+    /// Runtime that `CEF_PATH` names.
     CefPath,
 
     /// tanso's shared installation of the CEF version.
@@ -51,26 +51,26 @@ impl Display for CefSource {
     }
 }
 
-/// The CEF the project's application loads.
+/// CEF the project's application loads.
 #[derive(Debug, Clone)]
 pub(crate) enum ProjectCef {
-    /// The runtime `CEF_PATH` names, used as it is.
+    /// Runtime that `CEF_PATH` names and Kurogane uses as it is.
     CefPath(PathBuf),
 
-    /// tanso's shared installation, verified against the CEF build its
+    /// tanso's shared installation verified against the CEF build its
     /// `archive.json` names.
     Installed { root: PathBuf, archive: Archive },
 }
 
 impl ProjectCef {
-    /// Returns the runtime directory.
+    /// Runtime directory.
     pub(crate) fn root(&self) -> &Path {
         match self {
             Self::CefPath(root) | Self::Installed { root, .. } => root,
         }
     }
 
-    /// Returns where the runtime comes from.
+    /// Where the runtime comes from.
     pub(crate) fn source(&self) -> CefSource {
         match self {
             Self::CefPath(_) => CefSource::CefPath,
@@ -128,7 +128,7 @@ impl CefError {
     }
 }
 
-/// Returns the CEF distribution `CEF_PATH` names, when it is set and not
+/// Returns the CEF distribution `CEF_PATH` names when it is set and not
 /// empty.
 pub(crate) fn cef_path() -> Option<PathBuf> {
     std::env::var_os("CEF_PATH")
@@ -136,7 +136,7 @@ pub(crate) fn cef_path() -> Option<PathBuf> {
         .map(PathBuf::from)
 }
 
-/// Returns the CEF version the current project's application loads, the
+/// Returns the CEF version the current project's application loads or the
 /// CLI's own outside a project.
 pub(crate) fn project_cef_version() -> String {
     match cargo_metadata::MetadataCommand::new().exec() {
@@ -145,8 +145,9 @@ pub(crate) fn project_cef_version() -> String {
     }
 }
 
-/// Returns the CEF version a resolved project loads, the one its tanso-sys
-/// was generated for (`156.0.15` in `156.0.0+156.0.15`), else the CLI's own.
+/// Returns the CEF version the resolved project in `metadata` loads or else
+/// the CLI's own. It is the version the project's tanso-sys was generated
+/// for (`156.0.15` in `156.0.0+156.0.15`).
 pub(crate) fn cef_version_of(metadata: &Metadata) -> String {
     metadata
         .packages
@@ -165,16 +166,18 @@ pub(crate) fn installed_cef_dir(version: &str) -> Result<PathBuf, CefError> {
     tanso_download::cef_install_dir(version, &host).ok_or(CefError::NoInstallDir)
 }
 
-/// Finds the CEF the application loads without installing anything, the
-/// runtime `CEF_PATH` names or else the verified installation of `version`.
+/// Returns the CEF the application loads without installing anything. It is
+/// the runtime `CEF_PATH` names or else the verified installation of
+/// `version`.
 pub(crate) fn find_cef(version: &str) -> Result<ProjectCef, CefError> {
     find_cef_in(cef_path(), installed_cef_dir(version), version)
 }
 
-/// [`find_cef`] with `CEF_PATH` and the installation passed in.
+/// Returns what [`find_cef`] returns for `cef_path` and the installation
+/// `installed`.
 ///
-/// A set `CEF_PATH` naming no usable runtime is an error, never replaced by
-/// the installation.
+/// A set `CEF_PATH` naming no usable runtime is an error; the installation
+/// never replaces it.
 fn find_cef_in(
     cef_path: Option<PathBuf>,
     installed: Result<PathBuf, CefError>,
@@ -224,7 +227,7 @@ pub(crate) fn verify_installation(root: &Path, version: &str) -> Result<Archive,
     Ok(archive)
 }
 
-/// Checks that the CEF at `root` carries its licence and credits.
+/// Checks that the CEF at `root` carries its license and credits.
 fn check_notices(root: &Path, from: CefSource) -> Result<(), CefError> {
     match NOTICES.iter().find(|notice| !root.join(notice).is_file()) {
         Some(notice) => Err(CefError::MissingNotice {
@@ -236,8 +239,8 @@ fn check_notices(root: &Path, from: CefSource) -> Result<(), CefError> {
     }
 }
 
-/// Returns the CEF build a bundle of `cef` packages, which its `archive.json`
-/// must name as CEF `version` for this platform, wherever it comes from.
+/// Returns the CEF build a bundle of `cef` packages. Its `archive.json` must
+/// name CEF `version` for this platform wherever `cef` comes from.
 pub(crate) fn packaged_archive(cef: &ProjectCef, version: &str) -> Result<Archive, CefError> {
     match cef {
         ProjectCef::Installed { archive, .. } => Ok(archive.clone()),
@@ -254,8 +257,8 @@ pub(crate) fn packaged_archive(cef: &ProjectCef, version: &str) -> Result<Archiv
     }
 }
 
-/// Returns the CEF the application will load, installing CEF `version` when
-/// the installation is missing or unverified.
+/// Returns the CEF the application will load. CEF `version` is installed
+/// first when the installation is missing or unverified.
 ///
 /// The application finds the same one itself. Nothing is passed to it.
 pub(crate) fn ensure_cef_runtime(version: &str) -> Result<ProjectCef> {
@@ -264,8 +267,8 @@ pub(crate) fn ensure_cef_runtime(version: &str) -> Result<ProjectCef> {
     let cef = match find_cef(version) {
         Ok(cef) => cef,
 
-        // A CEF_PATH the CLI cannot use is an error, never replaced by the
-        // installation
+        // A CEF_PATH the CLI cannot use is an error; the installation never
+        // replaces it
         Err(err) if err.concerns_cef_path() => {
             return Err(err).context("CEF_PATH names no usable Chromium runtime");
         }
@@ -296,8 +299,8 @@ pub fn run() -> Result<()> {
     install(&project_cef_version()).map(drop)
 }
 
-/// Installs CEF `version` unless a verified installation is in place;
-/// returns it.
+/// Installs CEF `cef_version` unless a verified installation is in place and
+/// returns the installation.
 pub(crate) fn install(cef_version: &str) -> Result<ProjectCef> {
     tui::section("Kurogane installer");
 
@@ -359,8 +362,8 @@ mod tests {
 
     const VERSION: &str = "156.0.15";
 
-    /// A runtime with CEF's notices whose `archive.json` names CEF `version`
-    /// for `platform`.
+    /// Writes a runtime in `dir` with CEF's notices whose `archive.json`
+    /// names CEF `version` for `platform`.
     fn installation(dir: &Path, version: &str, platform: &str) -> PathBuf {
         let root = cef_runtime(dir);
         for notice in NOTICES {
@@ -383,8 +386,8 @@ mod tests {
 
     #[test]
     fn the_cli_s_own_workspace_loads_the_cli_s_cef() {
-        // The tests run in Kurogane's workspace, whose tanso-sys the CLI was
-        // built against
+        // The tests run in Kurogane's workspace; the CLI was built against its
+        // tanso-sys
         assert_eq!(project_cef_version(), env!("KUROGANE_CEF_VERSION"));
     }
 

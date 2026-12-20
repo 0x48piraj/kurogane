@@ -17,7 +17,7 @@ use crate::browser_registry::BrowserId;
 use crate::runtime::AppHandle;
 use crate::window_registry::WindowId;
 
-/// A page's new title, passed to
+/// Page's new title for
 /// [`App::on_title_change`](crate::App::on_title_change).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TitleChange {
@@ -35,25 +35,25 @@ impl TitleChange {
         }
     }
 
-    /// The title the page gave itself, its `<title>` or what a script set
-    /// `document.title` to.
+    /// Title the page gave itself (its `<title>` or what a script set
+    /// `document.title` to).
     pub fn title(&self) -> &str {
         &self.title
     }
 
-    /// The browser of the page.
+    /// Browser of the page.
     pub fn browser(&self) -> Option<BrowserId> {
         self.browser
     }
 
-    /// The window the page is in; none for a browser embedded in the
+    /// Window the page is in; none for a browser embedded in the
     /// application's own window.
     pub fn window(&self) -> Option<WindowId> {
         self.window
     }
 }
 
-/// A page entering or leaving fullscreen, passed to
+/// Page entering or leaving fullscreen for
 /// [`App::on_fullscreen_change`](crate::App::on_fullscreen_change).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct FullscreenChange {
@@ -81,20 +81,20 @@ impl FullscreenChange {
         self.fullscreen
     }
 
-    /// The browser of the page.
+    /// Browser of the page.
     pub fn browser(&self) -> Option<BrowserId> {
         self.browser
     }
 
-    /// The window the page is in; none for a browser embedded in the
+    /// Window the page is in; none for a browser embedded in the
     /// application's own window.
     pub fn window(&self) -> Option<WindowId> {
         self.window
     }
 }
 
-/// Tells the application's hook of `change`. UI thread, no lock held. A
-/// hook that panics is logged.
+/// Tells the application's hook of `change`. Runs on CEF's UI thread with
+/// no lock held. A hook that panics is logged.
 pub(crate) fn report_title(app: &AppHandle, change: &TitleChange) {
     let hooks = app.hooks();
     let Some(hook) = hooks
@@ -108,8 +108,8 @@ pub(crate) fn report_title(app: &AppHandle, change: &TitleChange) {
     }
 }
 
-/// Tells the application's hook of `change`. UI thread, no lock held. A
-/// hook that panics is logged.
+/// Tells the application's hook of `change`. Runs on CEF's UI thread with
+/// no lock held. A hook that panics is logged.
 pub(crate) fn report_fullscreen(app: &AppHandle, change: &FullscreenChange) {
     let hooks = app.hooks();
     let Some(hook) = hooks

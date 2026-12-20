@@ -2,8 +2,9 @@
 //!
 //! The call runs on a worker thread of its own. The registered handler can
 //! take its time (a DDE conversation, an "Open with" prompt) and pump
-//! messages meanwhile, which must not happen on CEF's UI thread. The worker initializes COM for the shell and waits for
-//! the launch to finish before it ends (`SEE_MASK_NOASYNC`).
+//! messages meanwhile. That must not happen on CEF's UI thread. The worker
+//! initializes COM for the shell and waits for the launch to finish before it
+//! ends (`SEE_MASK_NOASYNC`).
 
 use std::ptr;
 
@@ -31,8 +32,8 @@ fn shell_open(link: &str) {
     let file = wide(link);
 
     // SAFETY: COM is initialized for this thread only and uninitialized on
-    // it once the launch is done. `info` is zeroed, which is its valid empty
-    // state, and its strings are NUL-terminated buffers that outlive the call
+    // it once the launch is done. `info` is zeroed (its valid empty state);
+    // its strings are NUL-terminated buffers that outlive the call
     unsafe {
         let com = CoInitializeEx(
             ptr::null(),

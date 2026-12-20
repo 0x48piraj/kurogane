@@ -1,13 +1,13 @@
-//! The page's messages on their way to the browser.
+//! Messages of a page on their way to the browser.
 //!
-//! Each frame's messages leave in the order the page sent them, paced by its
-//! messages in flight (`pacing`). A message leaves at once when nothing is
+//! Each frame's messages leave in the order the page sent them. Its messages
+//! in flight pace them (`pacing`). A message leaves at once when nothing is
 //! in flight and asks for no answers. A message that leaves while others are
 //! in flight asks the browser for answers that close it (`FLAG_ANSWERS`). A
-//! message too large for a batch leaves at once outside the pacing, since
-//! copying it costs more than its message. A leaving page's messages leave
-//! at once outside the pacing, since the page may be gone before the answers
-//! that pace them.
+//! message too large for a batch leaves at once outside the pacing; copying
+//! it costs more than its message. A leaving page's messages leave at once
+//! outside the pacing; the page may be gone before the answers that pace
+//! them.
 
 #![deny(clippy::unwrap_used, clippy::expect_used)]
 
@@ -49,8 +49,8 @@ impl Outbox {
         };
         let messages = self.queue.len();
         let closing = self.pacing.closing(messages, call_id(&first));
-        // CEF builds no message only out of memory, where the process aborts
-        // at its next allocation, so the queued calls are not rejected
+        // CEF fails to build a message only when out of memory. The process
+        // then aborts at its next allocation; the queued calls are not rejected
         if let Some(mut msg) = self.queue.build(closing.flags(), 0) {
             self.frame
                 .send_process_message(ProcessId::BROWSER, &mut msg);
@@ -59,8 +59,8 @@ impl Outbox {
         self.queue.clear();
     }
 
-    /// Sends one message straight from its parts, paced or not. `None` when
-    /// it cannot be built.
+    /// Sends one message straight from its parts with or without pacing
+    /// (`paced`). Returns `None` when it cannot be built.
     fn send_alone(&mut self, envelope: &Envelope, parts: &[&[u8]], paced: bool) -> Option<()> {
         let closing = paced.then(|| self.pacing.closing(1, call_id(envelope)));
         let mut envelope = *envelope;
@@ -99,9 +99,9 @@ fn with_outbox<R>(frame: &Frame, frame_id: &FrameId, f: impl FnOnce(&mut Outbox)
     })
 }
 
-/// Sends a message of `frame`'s page whose payload is `parts`, after the
-/// frame's queued messages, now or once it is due. `None` when it cannot be
-/// built.
+/// Sends a message of `frame`'s page whose payload is `parts` after the
+/// frame's queued messages. It leaves now or once it is due. Returns `None`
+/// when it cannot be built.
 pub(crate) fn send(
     frame: &Frame,
     frame_id: &FrameId,
@@ -138,16 +138,16 @@ pub(crate) fn leaving(frame: &Frame, frame_id: &FrameId, leaving: bool) {
     });
 }
 
-/// Sends `msg`, a message outside the IPC protocol, after the frame's queued
-/// messages.
+/// Sends `msg` after the frame's queued messages. `msg` is a message outside
+/// the IPC protocol.
 pub(crate) fn send_after(frame: &Frame, frame_id: &FrameId, msg: &mut ProcessMessage) {
     flush_frame(frame_id);
     frame.send_process_message(ProcessId::BROWSER, msg);
 }
 
-/// Runs `deliver`, the delivery of one of the browser's messages to
-/// `addressed`, which closes `closes` of its oldest messages, then sends the
-/// queues that are due.
+/// Runs `deliver` and then sends the queues that are due. `deliver` delivers
+/// one of the browser's messages to `addressed`; that message closes
+/// `closes` of its oldest messages.
 pub(crate) fn delivering<R>(addressed: &FrameId, closes: u32, deliver: impl FnOnce() -> R) -> R {
     if closes > 0 {
         OUTBOXES.with(|outboxes| {

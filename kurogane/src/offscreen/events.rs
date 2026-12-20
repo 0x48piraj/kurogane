@@ -16,26 +16,26 @@ use tracing::error;
 
 use super::frame::PixelRect;
 
-/// What an offscreen browser tells its host, from
+/// What an offscreen browser tells its host through
 /// [`OffscreenBrowser::events`](crate::OffscreenBrowser::events).
 #[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
 pub enum OffscreenEvent {
-    /// The cursor the page shows over the pointer.
+    /// Cursor the page shows over the pointer.
     Cursor(MouseCursor),
-    /// The tooltip the page shows; None hides it.
+    /// Tooltip the page shows; `None` hides it.
     Tooltip(Option<String>),
-    /// What the focused field takes, for the host's IME and on-screen
+    /// What the focused field takes for the host's IME and on-screen
     /// keyboard. [`InputPurpose::None`] when no field has the focus.
     InputPurpose(InputPurpose),
-    /// Where the IME's candidates belong in surface pixels, the text being
-    /// composed or else the focused field of the main frame.
+    /// Where the IME's candidates belong in surface pixels (the text being
+    /// composed or else the focused field of the main frame).
     ImeArea(PixelRect),
-    /// The frame ring stopped for the reason named. No frame follows; the host
-    /// can open the browser again with
-    /// [`OffscreenOptions::on_pixels`](crate::OffscreenOptions::on_pixels).
+    /// The frame ring stopped for the reason it holds. No frame follows; the
+    /// host can open the browser again with
+    /// [`FrameSink::pixels`](crate::FrameSink::pixels).
     #[cfg(feature = "gpu-frames")]
-    GpuFramesFailed(String),
+    GpuFramesFailed(super::GpuFramesError),
     /// The browser has closed. No event follows.
     Closed,
 }
@@ -50,7 +50,7 @@ impl OffscreenEvent {
     }
 }
 
-/// What a focused field takes, named after its `type`.
+/// What a focused field takes. Each purpose is named after the field's `type`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum InputPurpose {
@@ -65,7 +65,7 @@ pub enum InputPurpose {
     Search,
 }
 
-/// Cursor a page shows, named as CSS names it.
+/// Cursor a page shows under its CSS name.
 #[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
 pub enum MouseCursor {
@@ -105,12 +105,12 @@ pub enum MouseCursor {
     Grabbing,
     /// No cursor shows.
     Hidden,
-    /// An image the page gives.
+    /// Image the page gives.
     Custom(CursorImage),
 }
 
 impl MouseCursor {
-    /// The cursor CEF names with `kind`, its image in `info` for a custom one.
+    /// Cursor CEF names with `kind` (its image in `info` for a custom one).
     pub(crate) fn from_cef(kind: CursorType, info: &CursorInfo) -> Self {
         match *kind.as_ref() {
             Cef::CT_POINTER => Self::Default,
@@ -175,7 +175,7 @@ pub struct CursorImage {
 }
 
 impl CursorImage {
-    /// The image CEF lends in `info`, None when it is empty.
+    /// Image CEF lends in `info` or `None` when it is empty.
     fn from_cef(info: &CursorInfo) -> Option<Self> {
         let width = u32::try_from(info.size.width).ok()?;
         let height = u32::try_from(info.size.height).ok()?;
@@ -186,7 +186,8 @@ impl CursorImage {
             return None;
         }
         // SAFETY: CEF's cursor buffer is size.width * size.height * 4 bytes
-        // of BGRA, valid while the callback runs (cef_types.h, cef_cursor_info_t)
+        // of BGRA; it stays valid while the callback runs (cef_types.h,
+        // cef_cursor_info_t)
         let bgra = unsafe { std::slice::from_raw_parts(info.buffer.cast::<u8>(), len) };
         Some(Self {
             width,
@@ -195,7 +196,7 @@ impl CursorImage {
                 u32::try_from(info.hotspot.x).unwrap_or(0),
                 u32::try_from(info.hotspot.y).unwrap_or(0),
             ),
-            scale: info.image_scale_factor,
+            scale: image_scale(info.image_scale_factor),
             bgra: bgra.to_vec(),
         })
     }
@@ -210,7 +211,7 @@ impl CursorImage {
         self.height
     }
 
-    /// Point of the image that marks the pointer, in pixels from its top-left.
+    /// Point of the image that marks the pointer in pixels from its top-left.
     pub fn hotspot(&self) -> (u32, u32) {
         self.hotspot
     }
@@ -220,13 +221,23 @@ impl CursorImage {
         self.scale
     }
 
-    /// Pixels as BGRA with premultiplied alpha, rows top to bottom.
+    /// Pixels as BGRA with premultiplied alpha in rows from top to bottom.
     pub fn bgra(&self) -> &[u8] {
         &self.bgra
     }
 }
 
-// By hand: the pixels would flood a log
+/// Returns the scale a cursor image is drawn for from the renderer's `scale`.
+/// A scale outside the ones a view takes draws at 1 (zero and NaN included).
+fn image_scale(scale: f32) -> f32 {
+    if super::view::SCALES.contains(&f64::from(scale)) {
+        scale
+    } else {
+        1.0
+    }
+}
+
+// By hand since the pixels would flood a log
 impl fmt::Debug for CursorImage {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("CursorImage")
@@ -278,14 +289,14 @@ impl EventQueue {
         }
     }
 
-    /// Takes every queued event, oldest first.
+    /// Takes every queued event oldest first.
     pub(crate) fn drain(&self) -> OffscreenEvents {
         let mut queue = self.queue.lock().unwrap_or_else(PoisonError::into_inner);
         OffscreenEvents(std::mem::take(&mut *queue).into_iter())
     }
 }
 
-/// Events taken from an offscreen browser, oldest first, from
+/// Events taken oldest first from an offscreen browser through
 /// [`OffscreenBrowser::events`](crate::OffscreenBrowser::events).
 #[derive(Debug)]
 pub struct OffscreenEvents(std::collections::vec_deque::IntoIter<OffscreenEvent>);
@@ -320,6 +331,15 @@ mod tests {
                 OffscreenEvent::Cursor(MouseCursor::Pointer),
             ]
         );
+    }
+
+    #[test]
+    fn a_cursor_scale_outside_a_views_draws_at_one() {
+        assert_eq!(image_scale(2.0), 2.0);
+        assert_eq!(image_scale(0.0), 1.0);
+        assert_eq!(image_scale(f32::NAN), 1.0);
+        assert_eq!(image_scale(f32::INFINITY), 1.0);
+        assert_eq!(image_scale(1e6), 1.0);
     }
 
     #[test]

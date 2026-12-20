@@ -8,21 +8,21 @@ use std::path::{Path, PathBuf};
 
 use thiserror::Error;
 
-/// A Chromium runtime without files CEF needs to start.
+/// Why a Chromium runtime cannot start (files CEF needs are missing).
 #[derive(Debug, Error)]
 #[error("invalid CEF runtime at {}: missing {}", .root.display(), .missing.join(", "))]
 pub struct IncompleteRuntime {
     /// Runtime directory.
     pub root: PathBuf,
 
-    /// Files the runtime lacks, relative to its directory.
+    /// Files the runtime lacks relative to its directory.
     pub missing: Vec<&'static str>,
 }
 
 /// V8 snapshot file names across CEF versions.
 const V8_SNAPSHOTS: &[&str] = &["v8_context_snapshot.bin", "snapshot_blob.bin"];
 
-/// The platform for which a CEF runtime layout is validated.
+/// Platform for which a CEF runtime layout is validated.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Platform {
     Windows,
@@ -31,7 +31,7 @@ enum Platform {
 }
 
 impl Platform {
-    /// Returns CEF's library, relative to the runtime root.
+    /// Returns the path of CEF's library relative to the runtime root.
     fn libcef(self) -> &'static str {
         match self {
             Platform::Windows => "libcef.dll",

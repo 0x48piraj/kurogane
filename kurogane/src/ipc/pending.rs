@@ -12,13 +12,13 @@ use std::sync::{Arc, Mutex};
 
 use crate::ipc::document::DocumentKey;
 
-/// Pending async entry that can be cancelled via its abort flag.
+/// Pending async entry with an abort flag that cancels it.
 #[derive(Clone)]
 pub struct PendingEntry {
     pub aborted: Arc<AtomicBool>, // Coordination mechanism between cancel and resolve
 }
 
-/// Identifies one pending request.
+/// Identity of one pending request.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub struct PendingKey {
     document: DocumentKey,
@@ -34,7 +34,7 @@ impl PendingKey {
 /// Thread-safe handle to the pending map. Clones share one map.
 #[derive(Clone, Default)]
 pub struct PendingMap {
-    /// Entries by document, then by correlation id.
+    /// Entries by document then by correlation id.
     inner: Arc<Mutex<HashMap<DocumentKey, HashMap<i32, PendingEntry>>>>,
 }
 
@@ -62,7 +62,7 @@ impl PendingMap {
         entry
     }
 
-    /// Aborts and removes the entry; false when there was none.
+    /// Aborts and removes the entry of `key`. Returns whether there was one.
     pub fn cancel(&self, key: &PendingKey) -> bool {
         match self.remove(key) {
             Some(entry) => {
@@ -73,7 +73,8 @@ impl PendingMap {
         }
     }
 
-    /// Aborts and removes every entry `document` made; returns how many.
+    /// Aborts and removes every entry `document` made. Returns how many there
+    /// were.
     pub(crate) fn cancel_document(&self, document: DocumentKey) -> usize {
         let entries = self
             .inner

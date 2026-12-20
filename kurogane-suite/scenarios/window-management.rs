@@ -1,3 +1,9 @@
+//! Windows that start shown, maximized, minimized or hidden.
+//!
+//! The maximized window returns to its place when restored. The hidden window
+//! shows only when a second launch brings every window to the front. Its
+//! browser keeps the application running after the others close.
+
 use kurogane::{WindowOptions, WindowPlacement, WindowState};
 
 fn main() {
@@ -22,7 +28,7 @@ fn main() {
         )
         .expect("failed to create browser window");
 
-    // Starts maximized; restored, it goes back to its place
+    // Starts maximized; goes back to its place when restored
     runtime
         .create_window(
             "https://github.com/0x48piraj/kurogane",
@@ -42,9 +48,9 @@ fn main() {
         )
         .expect("failed to create browser window");
 
-    // Starts hidden, and the application never shows it (a second launch
-    // would: it brings every window to the front). Once the other windows
-    // close, its browser keeps the application running, as any open browser
+    // Starts hidden and the application never shows it (a second launch shows
+    // it by bringing every window to the front). Its browser keeps the
+    // application running once the other windows close as any open browser
     // does; Ctrl+C ends it
     runtime
         .create_window(

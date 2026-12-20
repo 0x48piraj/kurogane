@@ -1,3 +1,8 @@
+//! Chromium's GPU report at `chrome://gpu`.
+//!
+//! It shows the GPU Chromium uses, its driver and the status of each graphics
+//! feature.
+
 use kurogane::App;
 
 fn main() {

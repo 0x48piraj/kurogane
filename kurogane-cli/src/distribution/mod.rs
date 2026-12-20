@@ -35,7 +35,7 @@ pub use shell::sh_quote;
 pub struct AppMetadata {
     pub name: String,
     pub version: String,
-    /// File name the executable is installed under, in every package format.
+    /// File name the executable is installed under in every package format.
     pub exe_name: String,
     pub identifier: Option<String>,
     pub publisher: Option<String>,
@@ -51,7 +51,7 @@ pub struct ResolvedResource {
     pub destination: PathBuf,
 }
 
-/// The resolved contents of an application distribution.
+/// Resolved contents of an application distribution.
 ///
 /// Describes what must be distributed without prescribing how it is
 /// packaged or laid out on disk.
@@ -60,7 +60,7 @@ pub struct ResolvedResource {
 #[derive(Debug, Clone)]
 pub struct ResolvedDistribution {
     pub metadata: AppMetadata,
-    /// The binary the user starts, installed as [`AppMetadata::exe_name`].
+    /// Binary the user starts. It is installed as [`AppMetadata::exe_name`].
     pub executable: Executable,
     pub frontend: Option<PathBuf>,
     /// Materialized CEF runtime.
@@ -71,10 +71,10 @@ pub struct ResolvedDistribution {
 /// Binary a distribution starts and what it loads.
 #[derive(Debug, Clone)]
 pub enum Executable {
-    /// The application's own executable.
+    /// Application's own executable.
     Application(PathBuf),
 
-    /// CEF's sandbox bootstrap, which loads the application from a library.
+    /// CEF's sandbox bootstrap loading the application from a library.
     ///
     /// Chromium's Windows sandbox is brokered by whichever process starts the
     /// browser. CEF keeps that broker in its bootstrap. The bootstrap is
@@ -87,7 +87,7 @@ pub enum Executable {
 }
 
 impl Executable {
-    /// Returns the binary installed as the application's executable.
+    /// Binary installed as the application's executable.
     pub fn binary(&self) -> &Path {
         match self {
             Executable::Application(binary)
@@ -97,7 +97,7 @@ impl Executable {
         }
     }
 
-    /// Returns the library the bootstrap loads, if the application is one.
+    /// Library the bootstrap loads when the application is one.
     pub fn library(&self) -> Option<&Path> {
         match self {
             Executable::Application(_) => None,
@@ -292,7 +292,7 @@ pub enum LinkProblem {
 /// everywhere else.
 const RESERVED: [char; 9] = ['/', '\\', ':', '*', '?', '"', '<', '>', '|'];
 
-/// Names Windows keeps for devices, whatever their extension or case.
+/// Names Windows keeps for devices whatever their extension or case.
 const DEVICES: [&str; 22] = [
     "CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8",
     "COM9", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
@@ -332,7 +332,7 @@ pub fn portable_file_name(name: &str) -> Result<(), NameProblem> {
     Ok(())
 }
 
-/// Checks the application's display name, `[app].name` or the package name,
+/// Checks the application's display name (`[app].name` or the package name)
 /// before anything is built under it.
 pub fn check_app_name(name: &str) -> Result<(), DistributionError> {
     check_name("application name", name)
@@ -350,7 +350,7 @@ fn check_name(what: &'static str, name: &str) -> Result<(), DistributionError> {
 /// inside it. A bundle copies what each link leads to. Every link under a
 /// directory resource must lead to a file or directory inside it and none
 /// to a directory the copy is already in. The resource itself is what its
-/// entry names, a link or not.
+/// entry names whether a link or not.
 fn check_resource_links(source: &Path) -> Result<(), DistributionError> {
     if !source.is_dir() {
         return Ok(());
@@ -360,8 +360,8 @@ fn check_resource_links(source: &Path) -> Result<(), DistributionError> {
     check_links_under(source, &inside, &mut holding)
 }
 
-/// Walks `dir` as copying it would, following links; `holding` is the
-/// real path of each directory the walk is in.
+/// Walks `dir` and follows links as copying it would; `holding` is the real
+/// path of each directory the walk is in.
 fn check_links_under(
     dir: &Path,
     inside: &Path,
@@ -373,8 +373,8 @@ fn check_links_under(
             link: path.clone(),
             problem,
         };
-        // Every entry by its real path: a link, or a Windows junction,
-        // anywhere above it is followed as copying follows it
+        // Every entry by its real path; a link or Windows junction anywhere
+        // above it is followed as copying follows it
         let real = match std::fs::canonicalize(&path) {
             Ok(real) => real,
             Err(_) if path.is_symlink() => return Err(link(LinkProblem::Broken)),
@@ -402,7 +402,7 @@ fn unreadable(path: &Path) -> impl FnOnce(std::io::Error) -> DistributionError {
 
 /// Validates a resource destination within the bundle.
 ///
-/// Fail-fast guard against authoring mistakes, not a security boundary.
+/// Fail-fast guard against authoring mistakes rather than a security boundary.
 fn validate_resource_destination(destination: &Path) -> Result<(), DistributionError> {
     let escapes = destination.has_root()
         || destination

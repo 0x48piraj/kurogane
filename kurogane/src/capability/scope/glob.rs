@@ -6,10 +6,10 @@
 //! unless the pattern component starts with a literal `.` (`\.env` is one).
 //! `**/.git` can exclude `.git` from a recursive allow.
 //!
-//! `?` and `[...]` consume one whole character, even one whose fold spans
-//! several (`ß` folds to `ss` on macOS and Linux). Names are decoded
+//! `?` and `[...]` consume one whole character including one whose fold
+//! spans several (`ß` folds to `ss` on macOS and Linux). Names are decoded
 //! strictly. A byte that does not start a valid character is one unit of its
-//! own, which `?`, `*` and negated classes match and no literal does.
+//! own. `?`, `*` and negated classes match it and no literal does.
 //!
 //! Case follows the platform. Literals are compared through the same fold as
 //! [`NameKey`] values (case-insensitive on Windows, macOS and Linux); class
@@ -20,7 +20,7 @@
 //! entire subtree ([`Glob::covers`]).
 //!
 //! Globs only ever deny. Wherever matching cannot be exact it errs toward
-//! matching more. Matching is a state-set simulation, linear in the path and
+//! matching more. Matching is a state-set simulation linear in the path and
 //! pattern lengths. A hostile path cannot make it backtrack.
 //!
 //! These matching rules preserve the behavior required to avoid the
@@ -32,14 +32,15 @@ use std::ffi::OsStr;
 use crate::capability::fold::{is_starter, Inverse, Rules, MAX_FOLD_STARTERS};
 use crate::capability::path::{fold, NameKey};
 
-/// The most parts (components and `**`) a pattern may have. A `u64` holds
-/// one bit per part plus the accepting position.
+/// Most parts (components and `**`) a pattern may have. A `u64` holds one
+/// bit per part plus the accepting position.
 const MAX_PARTS: usize = 63;
-/// The most tokens one pattern component may have; bounds matching cost.
+/// Most tokens one pattern component may have. The cap bounds matching cost.
 const MAX_TOKENS: usize = 1024;
 
-/// Units of a decoded name are code points, or `INVALID + byte` for a byte
-/// that does not start a valid (WTF-8) character.
+/// Base of the units standing for bytes that do not start a valid (WTF-8)
+/// character. Units of a decoded name are code points or `INVALID + byte`
+/// for such a byte.
 const INVALID: u32 = 0x11_0000;
 const DOT: u32 = '.' as u32;
 
@@ -47,7 +48,7 @@ const DOT: u32 = '.' as u32;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Glob {
     parts: Vec<GlobPart>,
-    /// How the names it matches were folded.
+    /// Rules that folded the names it matches.
     rules: Rules,
 }
 
@@ -61,7 +62,7 @@ enum GlobPart {
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct ComponentGlob {
     tokens: Vec<Token>,
-    /// The pattern component starts with a literal `.`.
+    /// Whether the pattern component starts with a literal `.`.
     literal_dot: bool,
 }
 
@@ -80,7 +81,7 @@ enum Token {
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Class {
     negated: bool,
-    /// Inclusive ranges of the characters the pattern names, unfolded.
+    /// Inclusive unfolded ranges of the characters the pattern names.
     ranges: Vec<(char, char)>,
 }
 
@@ -138,12 +139,12 @@ impl Glob {
         })
     }
 
-    /// True when the pattern matches `rel` or one of its ancestors.
+    /// Returns whether the pattern matches `rel` or one of its ancestors.
     pub(crate) fn covers(&self, rel: &[NameKey]) -> bool {
         self.residual(rel) == Residual::Covered
     }
 
-    /// What the pattern still requires beneath `rel`.
+    /// Returns what the pattern still requires beneath `rel`.
     pub(crate) fn residual(&self, rel: &[NameKey]) -> Residual {
         let mut live = self.close(1);
         for key in rel {
@@ -162,13 +163,13 @@ impl Glob {
         }
     }
 
-    /// The bit of the accepting position (after the last part).
+    /// Returns the bit of the accepting position (after the last part).
     fn accept(&self) -> u64 {
         1 << self.parts.len()
     }
 
     /// Adds the positions reachable without consuming a component. They lie
-    /// past each `**`, which may match zero components.
+    /// past each `**`; a `**` may match zero components.
     fn close(&self, mut live: u64) -> u64 {
         for (i, part) in self.parts.iter().enumerate() {
             if live & (1 << i) != 0 && *part == GlobPart::AnyDepth {
@@ -197,8 +198,9 @@ impl Glob {
 }
 
 impl ComponentGlob {
-    /// Simulates the token automaton over `name`; `live[i]` means "token `i`
-    /// is next", `live[len]` that the whole component matched.
+    /// Returns whether `name` matches this component by simulating the token
+    /// automaton. `live[i]` means "token `i` is next" and `live[len]` means
+    /// the whole component matched.
     fn matches(&self, name: &[u32], rules: Rules) -> bool {
         if name.first() == Some(&DOT) && !self.literal_dot {
             return false;
@@ -206,8 +208,8 @@ impl ComponentGlob {
         let len = self.tokens.len();
         let mut live = vec![false; len + 1];
         let mut next = vec![false; len + 1];
-        // Where a `?` or class lands past a character whose fold spans
-        // several base characters: (the last unit it consumes, the position)
+        // Pairs of the last unit a `?` or class consumes and the position it
+        // reaches past a character whose fold spans several base characters
         let mut ahead: Vec<(usize, usize)> = Vec::new();
         let inverse = Unfolder::new(rules);
         live[0] = true;
@@ -229,9 +231,10 @@ impl ComponentGlob {
                     reach_spanning(&inverse, token, name, at, i + 1, &mut ahead);
                 }
             }
-            // A combining mark belongs to the character before it: after `?`
-            // or a class the mark may be absorbed too, so a decomposed `é`
-            // (`e` + U+0301) is one character there. Only ever adds matches
+            // A combining mark belongs to the character before it. After `?`
+            // or a class the mark may be absorbed too; a decomposed `é`
+            // (`e` + U+0301) is one character there. This only ever adds
+            // matches
             if is_mark(unit) {
                 for (i, token) in self.tokens.iter().enumerate() {
                     if live[i + 1] && matches!(token, Token::One | Token::Class(_)) {
@@ -254,7 +257,7 @@ impl ComponentGlob {
         live[len]
     }
 
-    /// Adds the positions past each `*`, which may match nothing.
+    /// Adds the positions past each `*`; a `*` may match nothing.
     fn close(&self, live: &mut [bool]) {
         for (i, token) in self.tokens.iter().enumerate() {
             if live[i] && *token == Token::Any {
@@ -265,7 +268,7 @@ impl ComponentGlob {
 }
 
 /// Inverted fold of a glob's rules for one name's match. It is looked up
-/// once per name, on the first lookup that needs it. A pattern without `?` or
+/// once per name on the first lookup that needs it. A pattern without `?` or
 /// a class never builds it.
 struct Unfolder {
     rules: Rules,
@@ -285,7 +288,7 @@ impl Unfolder {
     }
 }
 
-/// Queues where the `?` or class `token`, live at unit `at`, lands by
+/// Queues where the `?` or class `token` live at unit `at` lands by
 /// consuming one character whose fold spans several base characters (macOS
 /// and Linux fold `ß` to `ss` and a Hangul syllable to its jamo). It lands
 /// past each run of two or three base characters from `at` (the combining
@@ -325,7 +328,7 @@ fn reach_spanning(
 }
 
 impl Token {
-    /// Whether this `?` or class admits one of `chars`.
+    /// Returns whether this `?` or class admits one of `chars`.
     fn admits_any(&self, chars: &[char]) -> bool {
         match self {
             Token::One => !chars.is_empty(),
@@ -425,13 +428,14 @@ fn parse_class(
     }
 }
 
-/// Whether `unit` is a combining mark (a nonzero canonical combining class).
+/// Returns whether `unit` is a combining mark (a nonzero canonical combining
+/// class).
 fn is_mark(unit: u32) -> bool {
     char::from_u32(unit)
         .is_some_and(|c| unicode_normalization::char::canonical_combining_class(c) != 0)
 }
 
-/// A literal character becomes the units of its fold.
+/// Pushes the literal `c` onto `tokens` as the units of its fold.
 fn push_literal(rules: Rules, tokens: &mut Vec<Token>, c: char) {
     let mut buf = [0; 4];
     let folded = fold(rules, OsStr::new(c.encode_utf8(&mut buf)));
@@ -720,7 +724,7 @@ mod tests {
     #[test]
     fn a_character_whose_fold_spans_several_is_one_character() {
         // The macOS and Linux rules fold `ß` to `ss` and `가` to two jamo;
-        // the others fold neither, and it holds there trivially
+        // the others fold neither and it holds there trivially
         for rules in EVERY_PLATFORM {
             let covers = |pattern, path| covers_under(rules, pattern, path);
             assert!(covers("secret?.txt", "secret\u{df}.txt"), "{rules:?}");

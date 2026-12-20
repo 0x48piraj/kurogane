@@ -8,8 +8,8 @@
 //! as any other command does. Chromium's own shortcuts differ by OS and by
 //! window state.
 //!
-//! Chromium's reserved keys for commands Kurogane refuses (new tabs and
-//! windows, switching tabs) are ordinary keys the page gets first.
+//! Chromium's reserved keys for commands Kurogane refuses (new tabs, new
+//! windows and switching tabs) are ordinary keys the page gets first.
 
 use std::ffi::CStr;
 
@@ -29,7 +29,7 @@ pub(crate) enum Shortcut {
 }
 
 impl Shortcut {
-    /// Returns the name of the Chromium command it runs.
+    /// Name of the Chromium command it runs.
     pub(crate) fn name(self) -> Option<&'static CStr> {
         match self {
             Self::BeforePage(name) | Self::AfterPage(name) => Some(name),
@@ -72,8 +72,8 @@ const ALT: u32 = flag::ALT_DOWN;
 #[cfg(target_os = "macos")]
 const CMD: u32 = flag::COMMAND_DOWN;
 
-/// Windows virtual-key code CEF reports on every OS, which Chromium's
-/// shortcuts match on. A letter's code follows the keyboard layout.
+/// Windows virtual-key code CEF reports on every OS. Chromium's shortcuts
+/// match on it. A letter's code follows the keyboard layout.
 type VirtualKey = u32;
 
 /// Returns the virtual key of uppercase ASCII letter `letter`.

@@ -1,5 +1,4 @@
-//! Boots a page under a sandbox policy and checks whether its renderer is
-//! really sandboxed.
+//! Boots a page under a sandbox policy and checks its renderer's sandbox.
 //!
 //! `KUROGANE_SMOKE_SANDBOX=disabled` selects `SandboxMode::Disabled`; anything
 //! else selects `SandboxMode::Chromium`. Exits 0 when the renderer's sandbox
@@ -83,11 +82,11 @@ mod probe {
     /// A process's parent pid and command line.
     type Process = (u32, String);
 
-    /// Returns whether this app's renderers run under seccomp-bpf, if any
-    /// renderer is running.
+    /// Returns whether this app's renderers run under seccomp-bpf or None when
+    /// no renderer runs.
     ///
     /// Renderers are found among this process's descendants. Their program
-    /// name is unreliable and sandboxed ones are not dumpable; so
+    /// name is unreliable. Sandboxed ones are not dumpable; their
     /// `/proc/<pid>/exe` is unreadable.
     pub fn renderer_sandboxed() -> Option<bool> {
         let processes: HashMap<u32, Process> = std::fs::read_dir("/proc")
@@ -142,19 +141,19 @@ mod probe {
         cmdline.split_whitespace().any(|a| a == arg)
     }
 
-    /// Reads a command line with arguments separated by spaces.
+    /// Returns the command line of `pid` with arguments separated by spaces.
     fn cmdline_of(pid: u32) -> Option<String> {
         let cmdline = std::fs::read(format!("/proc/{pid}/cmdline")).ok()?;
 
         Some(String::from_utf8_lossy(&cmdline).replace('\0', " "))
     }
 
-    /// Reads a process's parent pid from `/proc/<pid>/stat`.
+    /// Returns the parent pid of `pid` from `/proc/<pid>/stat`.
     fn parent_of(pid: u32) -> Option<u32> {
         let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
 
-        // The command name may contain spaces; the fields after it are
-        // state, then parent pid
+        // The command name may contain spaces; state and then parent pid
+        // follow it
         let fields = &stat[stat.rfind(')')? + 1..];
 
         fields.split_whitespace().nth(1)?.parse().ok()
@@ -175,8 +174,8 @@ mod probe {
 
 #[cfg(target_os = "macos")]
 mod probe {
-    /// Returns whether this app's renderer runs under seatbelt, if one is
-    /// running.
+    /// Returns whether this app's renderer runs under seatbelt or None when
+    /// none runs.
     ///
     /// Chromium launches seatbelt-sandboxed helpers with `--seatbelt-client`.
     pub fn renderer_sandboxed() -> Option<bool> {

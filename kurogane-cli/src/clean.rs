@@ -88,11 +88,11 @@ pub fn run(target: Option<String>, confirmed: bool, non_interactive: bool) -> Re
         }
     }
 
-    // Confirmed, at the prompt or with --yes
+    // Confirmed at the prompt or with --yes
     if nuclear {
         tui::step("Deprovisioning Kurogane environment");
 
-        // tanso's shared CEF installation and Kurogane's build tools
+        // Runtimes (tanso's shared CEF installation and Kurogane's build tools)
         for data in runtimes() {
             remove(data.label, data.what, &data.path, &mut failed);
         }
@@ -110,7 +110,7 @@ pub fn run(target: Option<String>, confirmed: bool, non_interactive: bool) -> Re
 
     tui::step("Cleaning build artifacts");
 
-    // dist/
+    // Workspace dist/ directory
     match &project {
         Ok(metadata) => {
             let dist = metadata.workspace_root.as_std_path().join("dist");

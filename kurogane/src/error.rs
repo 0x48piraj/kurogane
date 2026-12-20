@@ -3,7 +3,7 @@ use std::path::PathBuf;
 
 use crate::capability::FsConfigError;
 
-/// Failure to start the application or to open a window or a browser.
+/// Why the application fails to start or to open a window or a browser.
 #[derive(Debug)]
 #[non_exhaustive]
 pub enum RuntimeError {
@@ -18,8 +18,8 @@ pub enum RuntimeError {
     /// The frontend directory given to [`App::new`](crate::App::new) does not
     /// exist.
     AssetRootMissing(PathBuf),
-    /// The frontend directory exists but has no `index.html` to serve; none,
-    /// a directory by that name, or a link out of the directory.
+    /// The frontend directory exists but has no `index.html` to serve (there
+    /// is none, a directory by that name or a link out of the directory).
     EntrypointMissing(PathBuf),
     /// The frontend directory at `path` cannot be read; `source` says why.
     AssetRootUnavailable {
@@ -30,26 +30,25 @@ pub enum RuntimeError {
     /// Chromium refused to start after Kurogane found its runtime; its log
     /// names the cause.
     CefInitializeFailed {
-        /// CEF's exit code, a `cef_resultcode_t` value
+        /// CEF's exit code as a `cef_resultcode_t` value.
         code: i32,
     },
     /// No Chromium runtime beside the executable, no `CEF_PATH` and nothing
-    /// installed at `expected`, which is `None` for a user without a local
-    /// data directory.
+    /// installed at `expected`. `expected` is `None` for a user without a
+    /// local data directory.
     CefNotInstalled { expected: Option<PathBuf> },
     /// `CEF_PATH` names a directory that does not exist; no other runtime
     /// runs in its place.
     CefPathMissing(PathBuf),
-    /// The Chromium runtime at `path`, from `location`, is another CEF
-    /// build, commit `found`, than the one the application was built
-    /// against, `expected`.
+    /// The Chromium runtime at `path` from `location` is CEF commit `found`
+    /// and not the build the application was built against (`expected`).
     CefVersionMismatch {
         path: PathBuf,
         location: CefLocation,
         found: String,
         expected: String,
     },
-    /// The Chromium runtime at `path`, from `location`, cannot be used;
+    /// The Chromium runtime at `path` from `location` cannot be used;
     /// `source` says why.
     InvalidCefRuntime {
         path: PathBuf,
@@ -79,12 +78,12 @@ pub enum RuntimeError {
     WindowCreationFailed,
 
     /// [`AppInstance::create_window`](crate::AppInstance::create_window) was
-    /// given options no window can have, named here.
+    /// given options no window can have; the variant names the problem.
     InvalidWindowOptions(&'static str),
 
     /// A window was asked for under `name`
-    /// ([`WindowOptions::name`](crate::WindowOptions::name)), which the
-    /// open window `window` holds. The name is free once that window's
+    /// ([`WindowOptions::name`](crate::WindowOptions::name)). The open
+    /// window `window` holds that name. The name is free once that window's
     /// close is reported ([`App::on_window_closing`](crate::App::on_window_closing)).
     WindowNameTaken {
         name: String,
@@ -93,7 +92,7 @@ pub enum RuntimeError {
 
     /// The application is ending and no browser may open after
     /// [`AppHandle::shutdown`](crate::AppHandle::shutdown), a forced
-    /// [`AppHandle::close_all_browsers`](crate::AppHandle::close_all_browsers), or
+    /// [`AppHandle::close_all_browsers`](crate::AppHandle::close_all_browsers) or
     /// [`AppInstance::shutdown`](crate::AppInstance::shutdown) has begun.
     ShuttingDown,
 
@@ -116,20 +115,21 @@ pub enum RuntimeError {
     OffscreenNotEnabled,
 
     /// [`AppInstance::create_offscreen_browser`](crate::AppInstance::create_offscreen_browser)
-    /// was given options no offscreen browser can have, named here.
+    /// was given options no offscreen browser can have; the variant names the
+    /// problem.
     InvalidOffscreenOptions(&'static str),
 
-    /// [`OffscreenOptions::gpu_frames`](crate::OffscreenOptions::gpu_frames) was
+    /// [`FrameSink::gpu_frames`](crate::FrameSink::gpu_frames) was
     /// asked of an application started without
     /// [`App::gpu_frames`](crate::App::gpu_frames).
     #[cfg(feature = "gpu-frames")]
     GpuFramesNotEnabled,
 
-    /// The frame ring cannot run on this machine, for the reason named.
+    /// The frame ring cannot run on this machine for the reason it holds.
     #[cfg(feature = "gpu-frames")]
-    GpuFramesUnavailable(String),
+    GpuFramesUnavailable(crate::GpuFramesError),
 
-    /// The requested sandbox cannot be enforced on this platform or layout.
+    /// The requested sandbox is not supported on this platform or layout.
     SandboxUnsupported { reason: String },
 
     /// The requested sandbox is supported but not usable on this machine.
@@ -145,18 +145,19 @@ pub enum RuntimeError {
     InvalidFilesystem(FsConfigError),
 }
 
-/// Where the application found its Chromium runtime, in the order it looks.
+/// Where the application found its Chromium runtime. The variants are in the
+/// order it looks.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum CefLocation {
-    /// The application's bundle, which runs its own runtime and no other.
+    /// Application's bundle. It runs its own runtime and no other.
     Bundle,
-    /// The executable's directory, looked at before `CEF_PATH` and the
+    /// Executable's directory. It is looked at before `CEF_PATH` and the
     /// installation.
     BesideExecutable,
-    /// The directory `CEF_PATH` names, looked at before the installation.
+    /// Directory `CEF_PATH` names. It is looked at before the installation.
     CefPath,
-    /// The shared installation of the CEF version the application was built
+    /// Shared installation of the CEF version the application was built
     /// against.
     Installed,
 }
@@ -391,8 +392,8 @@ impl Display for RuntimeError {
             ),
 
             #[cfg(feature = "gpu-frames")]
-            RuntimeError::GpuFramesUnavailable(problem) => {
-                write!(f, "GPU frames are unavailable: {problem}.")
+            RuntimeError::GpuFramesUnavailable(_) => {
+                write!(f, "GPU frames are unavailable on this machine.")
             }
 
             RuntimeError::WindowNameTaken { name, window } => write!(
@@ -458,7 +459,8 @@ impl Display for RuntimeError {
 /// walks the chain ([`App::run_or_exit`](crate::App::run_or_exit) does)
 /// shows each cause once.
 impl std::error::Error for RuntimeError {
-    /// Returns the underlying error that caused this runtime error, when available.
+    /// Returns the underlying error that caused this runtime error when there
+    /// is one.
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             RuntimeError::AssetRootUnavailable { source, .. }
@@ -473,7 +475,10 @@ impl std::error::Error for RuntimeError {
             RuntimeError::InvalidFilesystem(error) => Some(error),
 
             #[cfg(feature = "gpu-frames")]
-            RuntimeError::GpuFramesNotEnabled | RuntimeError::GpuFramesUnavailable(_) => None,
+            RuntimeError::GpuFramesUnavailable(error) => Some(error),
+
+            #[cfg(feature = "gpu-frames")]
+            RuntimeError::GpuFramesNotEnabled => None,
 
             RuntimeError::InvalidAssetRoot(_)
             | RuntimeError::AssetRootMissing(_)
@@ -498,8 +503,9 @@ impl std::error::Error for RuntimeError {
     }
 }
 
-/// One problem in the [`App`](crate::App) builder configuration, reported
-/// by `build()` / `run()` / `start_embedded()` as [`RuntimeError::InvalidConfiguration`].
+/// Why the [`App`](crate::App) builder configuration is invalid. `build()`,
+/// `run()` and `start_embedded()` report each problem in
+/// [`RuntimeError::InvalidConfiguration`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum ConfigError {
@@ -512,27 +518,27 @@ pub enum ConfigError {
     DuplicateScheme(String),
     /// An ACL rule and a native capability both claim a command.
     CapabilityCommand(String),
-    /// An ACL rule names the opaque origin, which would match every frame
+    /// An ACL rule names the opaque origin. It would match every frame
     /// without a host.
     OpaqueOrigin(String),
-    /// [`App::run`](crate::App::run) was given a pump scheduler, which requires
-    /// the application to drive CEF's message loop itself.
+    /// [`App::run`](crate::App::run) was given a pump scheduler. A scheduler
+    /// needs the application to drive CEF's message loop itself.
     SchedulerWithRunLoop,
     /// [`App::window`](crate::App::window) was given options no window can
-    /// have, named here.
+    /// have; the variant names the problem.
     InvalidWindowOptions(&'static str),
     /// [`App::window`](crate::App::window) was given to an application
-    /// started with [`App::start_embedded`](crate::App::start_embedded),
-    /// which has no start window.
+    /// started with [`App::start_embedded`](crate::App::start_embedded).
+    /// Such an application has no start window.
     WindowWhenEmbedded,
     /// [`App::window_class`](crate::App::window_class) was given a class no
-    /// window manager can take, named here.
+    /// window manager can take; the variant names the problem.
     InvalidWindowClass(&'static str),
     /// [`App::window_icon`](crate::App::window_icon) was given bytes that
     /// are not a PNG.
     InvalidWindowIcon,
     /// [`App::profile_dir`](crate::App::profile_dir) was given a directory
-    /// no profile can be in, named here.
+    /// no profile can be in; the variant names the problem.
     InvalidProfileDir(&'static str),
 }
 
@@ -610,6 +616,8 @@ mod tests {
                 url: "not a url".into(),
                 source: Box::new(denied()),
             },
+            #[cfg(feature = "gpu-frames")]
+            RuntimeError::GpuFramesUnavailable(crate::GpuFramesError::failed("no entry")),
         ];
         for error in errors {
             assert!(!error.to_string().contains("no entry"), "{error}");

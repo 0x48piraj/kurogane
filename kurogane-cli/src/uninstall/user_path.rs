@@ -87,7 +87,7 @@ mod registry {
         Ok(true)
     }
 
-    /// Returns the user environment key, or the test override.
+    /// Returns the user environment key or the test override.
     fn environment_key() -> io::Result<(String, bool)> {
         let Some(test) = std::env::var_os("KUROGANE_TEST_ENV_KEY").filter(|v| !v.is_empty()) else {
             return Ok((ENVIRONMENT.into(), false));
@@ -106,7 +106,7 @@ mod registry {
     fn broadcast_environment_change() {
         let area = wide(ENVIRONMENT);
         // SAFETY: `area` is a NUL-terminated UTF-16 string that outlives the
-        // call. The result pointer may be null
+        // call; the result pointer may be null
         unsafe {
             SendMessageTimeoutW(
                 HWND_BROADCAST,
@@ -120,7 +120,7 @@ mod registry {
         }
     }
 
-    /// An open registry key, closed on drop.
+    /// An open registry key that closes on drop.
     struct Key(HKEY);
 
     impl Key {
@@ -128,7 +128,7 @@ mod registry {
             let subkey = wide(subkey);
             let mut key: HKEY = ptr::null_mut();
             // SAFETY: `subkey` is a NUL-terminated UTF-16 string that
-            // outlives the call. `key` is a valid place for the handle
+            // outlives the call; `key` is a valid place for the handle
             let status = unsafe {
                 RegOpenKeyExW(
                     HKEY_CURRENT_USER,
@@ -170,7 +170,7 @@ mod registry {
                 let mut buffer = vec![0u16; (size as usize).div_ceil(2)];
                 let mut size = (buffer.len() * 2) as u32;
                 let mut kind: REG_VALUE_TYPE = 0;
-                // SAFETY: `buffer` is the `size` bytes the call is told about.
+                // SAFETY: `buffer` is the `size` bytes the call is told about;
                 // `kind` and `size` are valid places for its results
                 let status = unsafe {
                     RegGetValueW(
@@ -207,7 +207,7 @@ mod registry {
             let name = wide(name);
             let data = wide(value);
             // SAFETY: `self.0` is an open key and `name` a NUL-terminated UTF-16
-            // string. `data` is `data.len() * 2` bytes of UTF-16 ending in the
+            // string; `data` is `data.len() * 2` bytes of UTF-16 ending in the
             // NUL a string value needs
             let status = unsafe {
                 RegSetValueExW(

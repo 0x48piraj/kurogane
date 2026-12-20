@@ -38,7 +38,7 @@ pub fn cef_runtime(dir: &Path) -> PathBuf {
     cef_runtime_for(dir, host_target())
 }
 
-/// Creates a CEF runtime fixture for the specified platform.
+/// Creates a CEF runtime fixture for `target`.
 pub fn cef_runtime_for(dir: &Path, target: Target) -> PathBuf {
     std::fs::create_dir_all(dir).expect("create fixture dir");
 

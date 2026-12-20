@@ -1,7 +1,7 @@
 //! Creates macOS disk images.
 //!
-//! The image holds the signed `.app` beside an `Applications` link, the
-//! usual drag-to-install pair. It is staged in a temporary folder that every
+//! The image holds the signed `.app` beside an `Applications` link (the
+//! usual drag-to-install pair). It is staged in a temporary folder that every
 //! path removes. With `--sign` it is sealed by the same identity as the app.
 
 use std::fs;
@@ -18,19 +18,19 @@ use crate::tui;
 /// `ditto` from `PATH`.
 const DITTO: &str = "/usr/bin/ditto";
 
-/// The disk image tool, which ships with macOS.
+/// Disk image tool that ships with macOS.
 const HDIUTIL: &str = "/usr/bin/hdiutil";
 
 /// What the `Applications` link in the image points to.
 const APPLICATIONS: &str = "/Applications";
 
-/// Returns the DMG path for an application name.
+/// Returns the DMG path of application `name` in `output_dir`.
 fn dmg_path(output_dir: &Path, name: &str) -> PathBuf {
     output_dir.join(format!("{name}.dmg"))
 }
 
-/// Stages the image's contents in `staging`, a copy of `app_dir` beside an
-/// `Applications` link.
+/// Stages the image's contents in `staging` (a copy of `app_dir` beside an
+/// `Applications` link).
 fn stage(app_dir: &Path, staging: &Path) -> Result<()> {
     let app_name = app_dir
         .file_name()
@@ -56,7 +56,7 @@ fn stage(app_dir: &Path, staging: &Path) -> Result<()> {
 }
 
 /// Creates a compressed DMG holding the application and an `Applications`
-/// link, signed and verified with `sign` when given.
+/// link. The DMG is signed and verified with `sign` when given.
 pub fn build(
     app_dir: &Path,
     output_dir: &Path,
@@ -65,13 +65,13 @@ pub fn build(
 ) -> Result<PathBuf> {
     let dmg_path = dmg_path(output_dir, name);
 
-    // A previous image, or whatever else sits under its name, goes first
+    // A previous image or whatever else sits under its name goes first
     if dmg_path.symlink_metadata().is_ok() {
         fs::remove_file(&dmg_path)
             .with_context(|| format!("failed to remove {}", dmg_path.display()))?;
     }
 
-    // Removed when it goes out of scope, on every path below
+    // Removed on every path below when it goes out of scope
     let staging = tempfile::Builder::new()
         .prefix("kurogane-dmg-")
         .tempdir()

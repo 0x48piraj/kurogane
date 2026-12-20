@@ -1,8 +1,7 @@
 //! Application build and packaging orchestration.
 //!
-//! This module resolves application inputs, materializes the canonical
-//! distribution, selects the requested package format and coordinates
-//! optional signing.
+//! Resolves application inputs, materializes the canonical distribution,
+//! selects the requested package format and coordinates optional signing.
 
 use anyhow::{Context, Result, bail};
 use std::env::consts::EXE_SUFFIX;
@@ -91,7 +90,7 @@ pub(crate) const DEFAULT_FORMAT: &str = "app";
 pub(crate) const DEFAULT_FORMAT: &str = "dir";
 
 impl PackageFormat {
-    /// The formats available on the current build platform.
+    /// Returns the formats available on the current build platform.
     fn available() -> Vec<&'static str> {
         [
             #[cfg(not(target_os = "macos"))]
@@ -222,7 +221,7 @@ fn resolve_sign_config(
 }
 
 /// Refuses `--sign` on Linux. The `[signing]` tables are checked as
-/// everywhere, but a Linux bundle has no binary Kurogane signs.
+/// everywhere else. A Linux bundle has no binary Kurogane signs.
 #[cfg(target_os = "linux")]
 fn refuse_sign(sign_requested: bool, config: &PackagingConfig) -> Result<()> {
     if !sign_requested {
@@ -237,7 +236,7 @@ fn refuse_sign(sign_requested: bool, config: &PackagingConfig) -> Result<()> {
     )
 }
 
-/// The cargo command that builds the application's binaries.
+/// Returns the cargo command that builds the application's binaries.
 #[cfg(not(target_os = "macos"))]
 fn build_command(profile: &[&str], _bin: &str, _cef: &std::path::Path) -> Command {
     let mut cargo = Command::new("cargo");
@@ -245,9 +244,9 @@ fn build_command(profile: &[&str], _bin: &str, _cef: &std::path::Path) -> Comman
     cargo
 }
 
-/// The cargo command that builds the application's binary `bin`, its final
-/// link weakly linking the framework of the CEF installation at `cef` (see
-/// [`crate::framework_link`]).
+/// Returns the cargo command that builds the application's binary `bin`. Its
+/// final link weakly links the framework of the CEF installation at `cef`
+/// (see [`crate::framework_link`]).
 #[cfg(target_os = "macos")]
 fn build_command(profile: &[&str], bin: &str, cef: &std::path::Path) -> Command {
     let mut cargo = Command::new("cargo");
@@ -300,7 +299,7 @@ fn build_executable(
     Ok((Executable::Application(executable), exe_name))
 }
 
-/// Build the application in the requested profile and package it.
+/// Builds the application in the requested profile and packages it.
 pub fn run(debug: bool, format: PackageFormat, sign: bool) -> Result<()> {
     tui::section("Kurogane Bundle");
 
@@ -309,7 +308,7 @@ pub fn run(debug: bool, format: PackageFormat, sign: bool) -> Result<()> {
 
     let packaging_config = PackagingConfig::load(metadata.workspace_root.as_std_path())?;
 
-    // What the bundle is built under and declares, checked before any build
+    // Check what the bundle is built under and declares before any build
     let pkg = metadata
         .root_package()
         .ok_or_else(|| anyhow::anyhow!("No root package"))?;
@@ -323,7 +322,7 @@ pub fn run(debug: bool, format: PackageFormat, sign: bool) -> Result<()> {
     #[cfg(target_os = "macos")]
     let macos = crate::macos_settings::MacosSettings::resolve(&packaging_config.macos)?;
 
-    // The CEF the project's application loads, installed when missing before
+    // Install the CEF the project's application loads when missing before
     // anything is built
     let cef_version = crate::install::cef_version_of(&metadata);
     let cef = crate::install::ensure_cef_runtime(&cef_version)?;
@@ -372,7 +371,7 @@ pub fn run(debug: bool, format: PackageFormat, sign: bool) -> Result<()> {
 
     let extra_resources = resolve_resources(project_root, &packaging_config.bundle.resources)?;
 
-    // The package's name and version, then what [app] configures
+    // The package's name and version with what [app] configures on top
     let mut metadata = AppMetadata {
         name: pkg.name.to_string(),
         version: pkg.version.to_string(),

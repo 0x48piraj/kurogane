@@ -6,6 +6,7 @@
 use tanso::*;
 use std::borrow::Cow;
 use std::collections::VecDeque;
+use std::time::Duration;
 
 use tracing::{debug, warn};
 use crate::browser_registry::{BrowserId, BrowserType, Rendering};
@@ -27,10 +28,10 @@ pub(crate) struct PopupGeometry {
 }
 
 impl PopupGeometry {
-    /// Returns the geometry requested by `features`, when a size was given.
+    /// Returns the geometry requested by `features` when a size was given.
     ///
-    /// CEF sets `width_set` and `height_set` only when those values were
-    /// specified by the page.
+    /// CEF sets `width_set` and `height_set` only when the page specified
+    /// those values.
     pub(crate) fn requested(features: &PopupFeatures) -> Option<Self> {
         if features.width_set == 0 || features.height_set == 0 {
             return None;
@@ -62,11 +63,11 @@ impl PopupGeometry {
     }
 }
 
-/// Popups CEF has allowed but not shown yet, in creation order.
+/// Popups CEF has allowed but not shown yet in creation order.
 ///
 /// Each entry keeps the popup's ID and the size and position requested by
-/// its page. Pending entries are removed when the popup is shown, aborted, or
-/// its opener closes.
+/// its page. Pending entries are removed when the popup is shown or aborted
+/// or its opener closes.
 #[derive(Debug, Default)]
 pub(crate) struct PendingPopups(VecDeque<(i32, Option<PopupGeometry>)>);
 
@@ -87,13 +88,14 @@ impl PendingPopups {
     }
 }
 
-/// What the system shows of every window Kurogane opens, whatever opened
-/// it. It is the application's identity, plain data given at startup.
+/// What the system shows of every window Kurogane opens regardless of what
+/// opened it. It is the application's identity (plain data given at
+/// startup).
 #[derive(Clone, Debug, Default)]
 pub(crate) struct WindowIdentity {
-    /// The Linux window class, WM_CLASS under X11 and the app_id under Wayland
+    /// Linux window class (WM_CLASS under X11 and the app_id under Wayland).
     pub class: Option<String>,
-    /// The windows' icon, a PNG, decoded for each window as it is created
+    /// Window icon as a PNG decoded for each window as it is created.
     pub icon: Option<Cow<'static, [u8]>>,
 }
 
@@ -115,16 +117,16 @@ fn executable_class() -> Option<String> {
     (!name.chars().any(char::is_control)).then(|| name.to_owned())
 }
 
-/// The size in DIP CEF takes a window icon at. It refuses any other
+/// Size in DIP CEF takes a window icon at. It refuses any other
 /// (CefWindowView::SetWindowIcon) and takes the app icon at any size.
 const WINDOW_ICON_SIDE: f32 = 16.0;
 
 /// Returns a window's two icons from `png` as CEF images. The window icon
 /// (the title bar) is the PNG's pixels at the scale that makes it 16 DIP.
-/// The app icon (the taskbar, the window switcher) is the PNG as it is. Both
-/// are made with each window on the UI thread. A CEF image may live only
-/// between CefInitialize and CefShutdown, which one kept in the runtime's
-/// services would outlive.
+/// The app icon (the taskbar and the window switcher) is the PNG as it is.
+/// Both are made with each window on the UI thread. A CEF image may live
+/// only between CefInitialize and CefShutdown; one kept in the runtime's
+/// services would outlive that span.
 fn window_icons(png: &[u8]) -> Option<(Image, Image)> {
     let app = image_create()?;
     if app.add_png(1.0, Some(png)) == 0 {
@@ -140,17 +142,18 @@ fn window_icons(png: &[u8]) -> Option<(Image, Image)> {
 /// Where a new top-level window opens and how it first shows.
 #[derive(Clone, Debug)]
 pub(crate) enum Opening {
-    /// A window of the application's own, as its options say. It is the
+    /// A window of the application's own as its options say. It is the
     /// start window, one from create_window or one a page opened as the
     /// application's.
     Application(WindowOptions),
-    /// A popup's window, at the size and position its page asked for;
-    /// without one CEF gives the popup its default 800x600 window.
+    /// A popup's window at the size and position its page asked for.
+    /// Without one CEF gives the popup its default 800x600 window.
     Popup(Option<PopupGeometry>),
 }
 
 impl Opening {
-    /// The window's size when its bounds are empty; empty lets CEF choose.
+    /// Returns the window's size when its bounds are empty; empty lets CEF
+    /// choose.
     fn preferred_size(&self) -> Size {
         match self {
             // Always given initial bounds
@@ -159,12 +162,12 @@ impl Opening {
         }
     }
 
-    /// Where the window opens, as the application or the page asked
-    /// (an application's placement is then brought onto a display, see
-    /// [`on_a_display`]). Empty when nobody placed it. An application window
-    /// is then centred at its size ([`centred`]). CEF gives a popup the size
-    /// from preferred_size at the origin (0,0) (cef_window_delegate.h,
-    /// GetInitialBounds).
+    /// Returns where the window opens as the application or the page asked.
+    /// [`on_a_display`] then brings an application's placement onto a
+    /// display. Empty when nobody placed it. An application window is then
+    /// centered at its size ([`centred`]). CEF gives a popup the size from
+    /// preferred_size at the origin (0,0) (GetInitialBounds in
+    /// cef_window_delegate.h).
     fn initial_bounds(&self) -> Rect {
         match self {
             Self::Application(options) => options.requested_bounds().unwrap_or_default(),
@@ -174,7 +177,7 @@ impl Opening {
         }
     }
 
-    /// How the window first shows; a popup shows normally.
+    /// Returns how the window first shows; a popup shows normally.
     fn show_state(&self) -> ShowState {
         match self {
             Self::Application(options) => options.initial_state().into(),
@@ -182,8 +185,8 @@ impl Opening {
         }
     }
 
-    /// The state the window shows in once restored, before it has shown in
-    /// any. A window opened minimized or hidden comes back normal.
+    /// Returns the state the window shows in once restored before it has
+    /// shown in any. A window opened minimized or hidden comes back normal.
     fn restored_state(&self) -> WindowState {
         match self {
             Self::Application(options) => options.initial_state().restored(),
@@ -191,8 +194,8 @@ impl Opening {
         }
     }
 
-    /// The size the user cannot make the window smaller than; none for a
-    /// popup.
+    /// Returns the size the user cannot make the window smaller than; none
+    /// for a popup.
     fn minimum_size(&self) -> Size {
         match self {
             Self::Application(options) => options
@@ -203,8 +206,8 @@ impl Opening {
         }
     }
 
-    /// Whether the window takes its page's title, as a browser tab does. A
-    /// popup's always does and an application window's does unless its
+    /// Returns whether the window takes its page's title as a browser tab
+    /// does. A popup's always does. An application window's does unless its
     /// options fix one.
     fn follows_title(&self) -> bool {
         match self {
@@ -220,7 +223,7 @@ impl Opening {
         }
     }
 
-    /// The name the application gave the window; a popup has none.
+    /// Returns the name the application gave the window; a popup has none.
     fn name(&self) -> Option<&str> {
         match self {
             Self::Application(options) => options.window_name(),
@@ -229,27 +232,27 @@ impl Opening {
     }
 }
 
-/// The least of a window, in DIP each way, that must show on a display for
-/// it to stay where it was put. It is Chromium's rule for its own windows
-/// (chrome/browser/ui/window_sizer, kMinVisibleWidth and kMinVisibleHeight).
+/// Least part of a window in DIP each way that must show on a display for it
+/// to stay where it was put. It is Chromium's rule for its own windows
+/// (kMinVisibleWidth and kMinVisibleHeight in chrome/browser/ui/window_sizer).
 const MIN_VISIBLE: i32 = 30;
 
 /// An application window's size in DIP when its options give none. CEF gives
 /// a window it is asked to size itself the same size.
 const DEFAULT_SIZE: (i32, i32) = (800, 600);
 
-/// How long a window holds a normal size, in milliseconds, before it counts
-/// as where the window restores to, where sizes settle (crate::window_registry).
-/// A zoom's frames come far closer together.
-const SETTLE_MS: i64 = 300;
+/// How long a window holds a normal size before it counts as where the
+/// window restores to on platforms where sizes settle
+/// (crate::window_registry). A zoom's frames come far closer together.
+const SETTLE: Duration = Duration::from_millis(300);
 
-/// How far a zoomed window's edges may lie from its display's work area, in
-/// DIP. macOS's own zoom can end a point past it.
+/// How far in DIP a zoomed window's edges may lie from its display's work
+/// area. macOS's own zoom can end a point past it.
 const ZOOM_SLACK: i32 = 2;
 
-/// Returns the state `window` shows in now, never Hidden. On macOS a window
+/// Returns the state `window` shows in now (never Hidden). On macOS a window
 /// neither minimized nor fullscreen is maximized when it fills its display's
-/// work area, as a zoomed window does. CEF's `IsMaximized` there lags a
+/// work area as a zoomed window does. CEF's `IsMaximized` there lags a
 /// zoom's animation, misses a window zoomed before it showed and stays true
 /// after a fullscreen exit. A zoomed window on another Space reads normal;
 /// its display's work area follows the active Space. UI thread.
@@ -278,7 +281,8 @@ fn fills_work_area(window: &Window) -> bool {
         .is_some_and(|display| covers(&bounds, &display.work_area()))
 }
 
-/// Returns whether `bounds` covers `area`, each edge within [`ZOOM_SLACK`].
+/// Returns whether `bounds` covers `area` with each edge within
+/// [`ZOOM_SLACK`].
 fn covers(bounds: &Rect, area: &Rect) -> bool {
     let near = |a: i32, b: i32| (a - b).abs() <= ZOOM_SLACK;
     near(bounds.x, area.x)
@@ -287,13 +291,13 @@ fn covers(bounds: &Rect, area: &Rect) -> bool {
         && near(bounds.y + bounds.height, area.y + area.height)
 }
 
-/// Whether the frame around a window's content is known as CEF creates the
-/// window, before it shows. Under X11 the window manager adds the frame once
-/// the window maps.
+/// Whether the frame around a window's content is known when CEF creates
+/// the window before it shows. Under X11 the window manager adds the frame
+/// once the window maps.
 const FRAME_KNOWN_AT_CREATION: bool = !cfg!(target_os = "linux");
 
-/// The frame the system draws around a window's content, in DIP on each
-/// side. Zero for a window the window manager has not framed yet.
+/// Frame the system draws around a window's content in DIP on each side.
+/// Zero for a window the window manager has not framed yet.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct Frame {
     left: i32,
@@ -342,9 +346,9 @@ impl Frame {
     }
 }
 
-/// Where an application window opens as a whole, its frame known. It opens
-/// around its placement, brought onto a display, or centred at its size with
-/// the frame. UI thread.
+/// Returns where an application window opens as a whole once its frame is
+/// known. It opens around its placement brought onto a display or centered
+/// at its size with the frame. UI thread.
 fn framed_opening_bounds(options: &WindowOptions, frame: &Frame) -> Rect {
     match options.requested_bounds() {
         Some(content) => on_a_display(frame.around(&content)),
@@ -358,12 +362,12 @@ fn framed_opening_bounds(options: &WindowOptions, frame: &Frame) -> Rect {
     }
 }
 
-/// Shows a window CEF opened normal in `state`. Hidden it stays unshown. UI
-/// thread.
+/// Shows a window CEF opened normal in `state`. A hidden window stays
+/// unshown. UI thread.
 fn show_in(window: &Window, state: WindowState) {
     match state {
         WindowState::Normal => window.show(),
-        // CEF on macOS zooms a window it has not shown without showing it.
+        // On macOS CEF zooms a window it has not shown without showing it.
         // A show after the zoom drops the zoomed state
         WindowState::Maximized if cfg!(target_os = "macos") => {
             window.show();
@@ -380,8 +384,8 @@ fn show_in(window: &Window, state: WindowState) {
             window.minimize();
             window.show();
         }
-        // Chromium's X11 window drops a state set before it maps, so there
-        // the window shows first
+        // Chromium's X11 window drops a state set before it maps; there the
+        // window shows first
         WindowState::Fullscreen if cfg!(target_os = "linux") => {
             window.show();
             window.set_fullscreen(1);
@@ -416,9 +420,9 @@ wrap_task! {
     }
 }
 
-/// Where a window opens. An application window's content opens where its
-/// placement says, brought onto a display, or centred at its size. A popup
-/// opens where its page asked, empty for CEF to choose. UI thread.
+/// Returns where a window opens. An application window's content opens at
+/// its placement brought onto a display or centered at its size. A popup
+/// opens where its page asked or empty for CEF to choose. UI thread.
 fn opening_bounds(opening: &Opening) -> Rect {
     match opening {
         Opening::Application(options) => match options.requested_bounds() {
@@ -432,9 +436,9 @@ fn opening_bounds(opening: &Opening) -> Rect {
     }
 }
 
-/// A window of `width` by `height` centred on the primary display's work
-/// area, made to fit it. Computed before the window exists. A window that
-/// opens maximized, minimized or fullscreen restores to it. UI thread.
+/// Returns a window of `width` by `height` centered on the primary display's
+/// work area and made to fit it. Computed before the window exists. A window
+/// that opens maximized, minimized or fullscreen restores to it. UI thread.
 fn centred(width: i32, height: i32) -> Rect {
     match display_get_primary() {
         Some(display) => centre(width, height, &display.work_area()),
@@ -447,8 +451,8 @@ fn centred(width: i32, height: i32) -> Rect {
     }
 }
 
-/// A window of `width` by `height` centred on the work area `area`, made to
-/// fit it.
+/// Returns a window of `width` by `height` centered on the work area `area`
+/// and made to fit it.
 fn centre(width: i32, height: i32, area: &Rect) -> Rect {
     let x = area.x + (area.width - width) / 2;
     let y = area.y + (area.height - height) / 2;
@@ -463,10 +467,10 @@ fn centre(width: i32, height: i32, area: &Rect) -> Rect {
     )
 }
 
-/// `bounds` on the display that shows most of them, or the nearest one when
-/// none does. They are made to fit its work area (and then inside it) with
-/// the top edge not above it. They are moved inside it when less than
-/// [`MIN_VISIBLE`] of the window shows there. UI thread.
+/// Returns `bounds` on the display that shows most of them or on the nearest
+/// one when none does. They are made to fit its work area (and then inside
+/// it) with the top edge not above it. They are moved inside it when less
+/// than [`MIN_VISIBLE`] of the window shows there. UI thread.
 fn on_a_display(bounds: Rect) -> Rect {
     match display_get_matching_bounds(&bounds, 0) {
         Some(display) => fit(bounds, &display.work_area()),
@@ -474,7 +478,8 @@ fn on_a_display(bounds: Rect) -> Rect {
     }
 }
 
-/// `bounds` made to show on the work area `area` (see [`on_a_display`]).
+/// Returns `bounds` made to show on the work area `area` (see
+/// [`on_a_display`]).
 fn fit(bounds: Rect, area: &Rect) -> Rect {
     let width = bounds.width.min(area.width);
     let height = bounds.height.min(area.height);
@@ -502,10 +507,9 @@ wrap_window_delegate! {
         window_id: WindowId,
         browser_view: BrowserView,
         app: AppHandle,
-        // Known for a popup, whose browser exists before its window
+        // Known for a popup because its browser exists before its window
         // (cef_browser_view_delegate.h:95-97). A main window's browser is
-        // created when the window adds its view, and on_browser_created
-        // links it
+        // created when the window adds its view; on_browser_created links it
         browser_id: Option<BrowserId>,
         opening: Opening,
     }
@@ -528,10 +532,10 @@ wrap_window_delegate! {
         }
 
         // A window CEF opens in another state reports that state's bounds as
-        // it is created, so where the frame is known an application window
-        // opens normal and on_window_created applies its state. Chromium's
-        // X11 window drops a fullscreen state set before it maps, so a
-        // fullscreen window opens normal there too and takes the state once
+        // it is created. Where the frame is known an application window
+        // therefore opens normal and on_window_created applies its state.
+        // Chromium's X11 window drops a fullscreen state set before it maps;
+        // a fullscreen window opens normal there too and takes the state once
         // it shows
         fn initial_show_state(&self, _window: &mut Window) -> ShowState {
             match &self.opening {
@@ -543,8 +547,8 @@ wrap_window_delegate! {
             }
         }
 
-        // Linux only. Sets the class the window manager knows the window by,
-        // the application's or the executable's name. The strings are CEF's
+        // Linux only. Sets the class the window manager knows the window by
+        // (the application's or the executable's name). The strings are CEF's
         // own which tanso's write of this struct back to CEF keeps (crate::cef_string)
         fn linux_window_properties(
             &self,
@@ -562,8 +566,8 @@ wrap_window_delegate! {
         }
 
         fn on_window_created(&self, window: &mut Window) {
-            // Registered before the view is added, which creates a main
-            // window's browser; the guard ends with the statement
+            // Registered before adding the view creates a main window's
+            // browser; the guard ends with the statement
             self.app.registry().windows.insert(
                 self.window_id,
                 window.clone(),
@@ -576,7 +580,7 @@ wrap_window_delegate! {
             // frame is known the whole window goes around that content
             // before it shows; under X11 the content is the window's bounds.
             // A popup restores to where CEF put it. The guard ends with the
-            // statement, after CEF answered
+            // statement after CEF answered
             let initial = match &self.opening {
                 Opening::Application(options) if FRAME_KNOWN_AT_CREATION => {
                     let frame = Frame::of(window);
@@ -642,14 +646,14 @@ wrap_window_delegate! {
                 content.width,
                 content.height,
             );
-            // A minimized window comes back as it last showed, so only a
-            // window not minimized says how that is
+            // A minimized window comes back as it last showed; only a window
+            // not minimized says how that is
             if state != WindowState::Minimized {
                 // The guard ends with the statement
                 let settling = self.app.registry().windows.shown(self.window_id, state, &content);
                 if let Some(generation) = settling {
                     let mut task = SettleTask::new(self.app.clone(), self.window_id, generation);
-                    post_delayed_task(ThreadId::UI, &mut task, SETTLE_MS);
+                    crate::pump::post_ui_after(&mut task, SETTLE);
                 }
             }
         }
@@ -659,7 +663,7 @@ wrap_window_delegate! {
             self.app.registry().windows.unregister(self.window_id);
         }
 
-        // tanso answers 0 for a callback left out, where CEF's C++ defaults
+        // tanso answers 0 for a callback left out where CEF's C++ defaults
         // answer true; these restore them
         fn with_standard_window_buttons(
             &self,
@@ -680,8 +684,8 @@ wrap_window_delegate! {
             1
         }
 
-        // CEF's default is true; the window asks its browser instead, as
-        // cefsimple's CanClose does, so the page's unload handlers can run
+        // CEF's default is true. The window asks its browser instead as
+        // cefsimple's CanClose does; the page's unload handlers can then run
         fn can_close(&self, _window: &mut Window) -> ::std::os::raw::c_int {
             if let Some(browser) = self.browser_view.browser() && let Some(host) = browser.host() {
                 let answer = host.try_close_browser();
@@ -698,7 +702,7 @@ wrap_browser_view_delegate! {
     pub struct KuroganeBrowserViewDelegate {
         app: AppHandle,
         // The window this delegate's BrowserView is shown in; none for a
-        // popup's view, whose window its opener's delegate makes
+        // popup's view because its opener's delegate makes that window
         window_id: Option<WindowId>,
     }
 
@@ -732,8 +736,8 @@ wrap_browser_view_delegate! {
         }
 
         // tanso answers None here where CEF's C++ default answers this
-        // delegate. Without one, a popup's own popups and DevTools opened for
-        // it get CEF's window, which the runtime neither tracks nor sizes
+        // delegate. Without one a popup's own popups and DevTools opened for
+        // it get CEF's own window the runtime neither tracks nor sizes
         fn delegate_for_popup_browser_view(
             &self,
             _browser_view: &mut BrowserView,
@@ -759,8 +763,8 @@ wrap_browser_view_delegate! {
                     reg.browsers.find_id_by_browser(&b)
                 });
 
-            // Classified here, where its kind and opener are known,
-            // whether or not on_after_created registered it first
+            // Classified here because its kind and opener are known here;
+            // on_after_created may have registered it first
             let browser_type = if is_devtools != 0 { BrowserType::DevTools } else { BrowserType::Popup };
             let browser_id = popup_browser_view.browser().map(|browser| {
                 let mut reg = self.app.registry();
@@ -770,7 +774,7 @@ wrap_browser_view_delegate! {
                 id
             });
 
-            // What the page asked of the window, kept by the opener since
+            // The opener has kept what the page asked of the window since
             // on_before_popup. DevTools popups come from
             // on_before_dev_tools_popup and are not in its list
             let requested = match parent_id {
@@ -785,7 +789,7 @@ wrap_browser_view_delegate! {
             debug!("[BrowserViewDelegate] popup window requested {:?}", requested);
 
             // CEF made the popup's view; the window adds it and shows
-            // itself, as cefsimple's popup window does
+            // itself as cefsimple's popup window does
             let window_id = {
                 let mut reg = self.app.registry();
                 reg.windows.allocate_id()
@@ -808,13 +812,13 @@ wrap_browser_view_delegate! {
     }
 }
 
-/// Opens `url` in a new browser, in a new top-level window as `opening` says.
-/// UI thread, where CEF creates browsers and windows.
+/// Opens `url` in a new browser inside a new top-level window as `opening`
+/// says. UI thread (where CEF creates browsers and windows).
 ///
 /// The browser is created when the window adds its view
 /// (cef_browser_view.h:53-54). It is registered and linked to the window
-/// then. A window named holds its name from here on, until its browser's
-/// close is reported; refused when an open window holds it.
+/// then. A named window holds its name from here on until its browser's
+/// close is reported. A name an open window holds is refused.
 pub(crate) fn open_browser_window(
     app: &AppHandle,
     url: &str,
@@ -823,7 +827,7 @@ pub(crate) fn open_browser_window(
     if app.is_ending() {
         return Err(RuntimeError::ShuttingDown);
     }
-    // The guard ends with the block, before any CEF call
+    // The guard ends with the block before any CEF call
     let window_id = {
         let mut reg = app.registry();
         match opening.name() {
@@ -844,8 +848,8 @@ pub(crate) fn open_browser_window(
     opened
 }
 
-/// The browser and the top-level window of [`open_browser_window`], in
-/// window `window_id`.
+/// Creates the browser and the top-level window of [`open_browser_window`]
+/// in window `window_id`.
 fn create_browser_window(
     app: &AppHandle,
     url: &str,
@@ -860,9 +864,9 @@ fn create_browser_window(
         window_id.as_u32()
     );
     // Chromium's status bubble shows the URL of a hovered link in the
-    // window's corner, a browser's affordance and, for an application served
-    // from localhost, its address with whatever the query carries. Popups
-    // inherit their opener's settings
+    // window's corner. It is a browser's affordance. For an application
+    // served from localhost it shows the address with whatever the query
+    // carries. Popups inherit their opener's settings
     let settings = BrowserSettings {
         chrome_status_bubble: State::DISABLED,
         ..Default::default()
@@ -1017,11 +1021,11 @@ mod tests {
             state: WindowState::Hidden,
         }));
         assert_eq!(parts(opening.initial_bounds()), (10, 20, 800, 600));
-        // Sized by its placement, or centred at its size once created
+        // Sized by its placement or centered at its size once created
         let Size { width, height } = opening.preferred_size();
         assert_eq!((width, height), (0, 0));
         assert_eq!(opening.show_state(), ShowState::HIDDEN);
-        // Shown later, it shows normally
+        // It shows normally when shown later
         assert_eq!(opening.restored_state(), WindowState::Normal);
     }
 
@@ -1051,13 +1055,13 @@ mod tests {
             parts(centre(800, 600, &rect(-1920, 0, 1920, 1040))),
             (-1360, 220, 800, 600)
         );
-        // Larger than the work area: made to fit it
+        // A window larger than the work area is made to fit it
         assert_eq!(parts(centre(3000, 2000, &area)), (0, 0, 1920, 1032));
     }
 
     #[test]
     fn a_frame_goes_around_the_content_and_comes_off_again() {
-        // A Windows 11 frame at 100%, its invisible borders included
+        // A Windows 11 frame at 100% including its invisible borders
         let frame = Frame::between(&rect(502, 176, 916, 679), &rect(510, 207, 900, 640));
         assert_eq!(
             frame,
@@ -1083,7 +1087,7 @@ mod tests {
         let area = rect(0, 0, 1920, 1032);
         // 900x640 of content in a 916x679 window
         assert_eq!(parts(centre(916, 679, &area)), (502, 176, 916, 679));
-        // Too large for the work area: the whole window fits it
+        // Too large for the work area; the whole window fits it
         assert_eq!(parts(centre(1916, 1071, &area)), (2, 0, 1916, 1032));
     }
 
@@ -1118,7 +1122,7 @@ mod tests {
     #[test]
     fn a_window_a_display_shows_stays_where_it_was_put() {
         let area = rect(0, 0, 1920, 1032);
-        // Snapped to the left edge, its invisible border off the screen
+        // Snapped to the left edge with its invisible border off the screen
         assert_eq!(
             parts(fit(rect(-7, 0, 974, 1039), &area)),
             (-7, 0, 974, 1032)
@@ -1127,7 +1131,7 @@ mod tests {
             parts(fit(rect(200, 150, 900, 600), &area)),
             (200, 150, 900, 600)
         );
-        // Mostly off the screen, but 30 DIP of it still show each way
+        // Mostly off the screen but 30 DIP of it still show each way
         assert_eq!(
             parts(fit(rect(1890, 1002, 900, 600), &area)),
             (1890, 1002, 900, 600)
@@ -1156,7 +1160,7 @@ mod tests {
             parts(fit(rect(100, -300, 900, 600), &area)),
             (100, 0, 900, 600)
         );
-        // Larger than the work area: made to fit it
+        // A window larger than the work area is made to fit it
         assert_eq!(
             parts(fit(rect(-50, -50, 3000, 2000), &area)),
             (0, 0, 1920, 1032)
@@ -1171,7 +1175,7 @@ mod tests {
 
     #[test]
     fn a_popup_opens_at_what_its_page_asked_for() {
-        // A size alone: CEF places the window, at that size
+        // CEF places a window given a size alone at that size
         let sized = Opening::Popup(Some(size_only(320, 200)));
         let Rect { width, height, .. } = sized.initial_bounds();
         assert_eq!((width, height), (0, 0));
@@ -1191,7 +1195,7 @@ mod tests {
         } = placed.initial_bounds();
         assert_eq!((x, y, width, height), (10, 20, 320, 200));
 
-        // Nothing asked for: CEF's default window
+        // Nothing asked for gets CEF's default window
         let default = Opening::Popup(None);
         let Rect { width, height, .. } = default.initial_bounds();
         assert_eq!((width, height), (0, 0));

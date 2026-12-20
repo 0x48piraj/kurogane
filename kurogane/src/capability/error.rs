@@ -1,9 +1,10 @@
-//! Typed errors of the capability layer.
+//! Why a filesystem capability request or configuration fails.
 //!
-//! The security class of a failure is a variant, never an `io::ErrorKind`
+//! The security class of a failure is a variant and never an `io::ErrorKind`
 //! inferred after the fact. An OS `EACCES` inside the grant is
-//! [`FsError::Io`], not a scope denial. Denials carry no path data at all.
-//! Each renders one fixed class-level message that cannot echo the request.
+//! [`FsError::Io`] and never a scope denial. Denials carry no path data at
+//! all. Each renders one fixed class-level message that cannot echo the
+//! request.
 
 use std::fmt;
 use std::io;
@@ -11,23 +12,23 @@ use std::path::PathBuf;
 
 use crate::ipc::{ErrorCode, IpcError};
 
-/// Why an in-grant request was refused. Each variant renders one fixed,
+/// Why an in-grant request was refused. Each variant renders one fixed
 /// class-level message.
 #[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Denial {
-    /// The request lies outside every allow root that carries the capability,
-    /// or `..` pops above its anchor.
+    /// Either the request lies outside every allow root that carries the
+    /// capability or `..` pops above its anchor.
     OutsideRoots,
     /// The request matches a deny rule of one of the origin's scopes.
     DenyRule,
     /// The opened object (or a mutation's target) is located in a denied
-    /// subtree, or is a link / reparse point.
+    /// subtree or is a link or reparse point.
     ObjectLocation,
 }
 
 impl Denial {
-    /// The class-level message surfaced to the renderer.
+    /// Class-level message surfaced to the renderer.
     pub const fn message(self) -> &'static str {
         match self {
             Denial::OutsideRoots => "path is not within any allowed root",
@@ -37,15 +38,16 @@ impl Denial {
     }
 }
 
-/// Failure of one filesystem operation performed for an origin.
+/// Why one filesystem operation performed for an origin fails.
 #[non_exhaustive]
 #[derive(Debug)]
 pub enum FsError {
     /// No grant of the origin carries the capability the operation needs.
     CapabilityDenied,
-    /// A grant carries the capability, but not for this path.
+    /// A grant carries the capability but not for this path.
     PathDenied(Denial),
-    /// The request path is malformed. The reason is a category, never the path.
+    /// The request path is malformed. The reason names a category and never
+    /// the path.
     InvalidPath(&'static str),
     /// The file is larger than the transfer limit
     /// ([`FilesystemBuilder::max_file_size`](crate::capability::FilesystemBuilder::max_file_size)).
@@ -100,7 +102,7 @@ impl From<FsError> for IpcError {
     }
 }
 
-/// A `Filesystem` configuration that cannot be built. These are
+/// Why a `Filesystem` configuration cannot be built. These errors are
 /// developer-facing and may name paths; they never reach a renderer.
 #[non_exhaustive]
 #[derive(Debug)]
@@ -108,7 +110,7 @@ pub enum FsConfigError {
     /// A grant uses a [`ScopeId`](crate::capability::ScopeId) declared on
     /// another builder.
     ForeignScope,
-    /// A grant targets the opaque origin, which would match every frame
+    /// A grant targets the opaque origin. That origin would match every frame
     /// without a host.
     OpaqueOrigin,
     /// An allow root cannot be opened as a directory.

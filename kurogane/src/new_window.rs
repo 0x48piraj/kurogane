@@ -2,7 +2,7 @@
 //!
 //! A page asks with `window.open`, a `target=_blank` link, a form that targets
 //! a new window or a link clicked into a new tab or window (Ctrl or Cmd, the
-//! middle button, Shift).
+//! middle button or Shift).
 //!
 //! CEF asks before it creates the window. The application's
 //! [`App::on_new_window`](crate::App::on_new_window) hook answers first;
@@ -19,7 +19,7 @@ use crate::acl::Origin;
 use crate::destination::{Outcome, document_origin, external_or_refused, is_chromium_page};
 use crate::runtime::AppHandle;
 
-/// A page's request for a new window, passed to
+/// A page's request for a new window passed to
 /// [`App::on_new_window`](crate::App::on_new_window).
 ///
 /// An application can make one to test its own hook:
@@ -43,10 +43,9 @@ pub struct NewWindowRequest {
 }
 
 impl NewWindowRequest {
-    /// Creates the request of a page at `opener_url` for a window showing
-    /// `url`. It is a tab a script asked for until
-    /// [`with_kind`](Self::with_kind) and
-    /// [`with_user_gesture`](Self::with_user_gesture) say otherwise. The
+    /// Request of a page at `opener_url` for a window showing `url`. It is a
+    /// tab a script asked for until [`with_kind`](Self::with_kind) and
+    /// [`with_user_gesture`](Self::with_user_gesture) say otherwise. Its
     /// origins are worked out as Kurogane works them out for a page's
     /// request.
     pub fn new(url: impl Into<String>, opener_url: &str) -> Self {
@@ -62,45 +61,45 @@ impl NewWindowRequest {
         }
     }
 
-    /// This request, asked for by the user (`true`) or by a script.
+    /// This request asked for by the user (`true`) or by a script.
     pub fn with_user_gesture(mut self, user_gesture: bool) -> Self {
         self.user_gesture = user_gesture;
         self
     }
 
-    /// This request, for a window of `kind`.
+    /// This request for a window of `kind`.
     pub fn with_kind(mut self, kind: NewWindowKind) -> Self {
         self.kind = kind;
         self
     }
 
-    /// The URL the window would load, as Chromium resolved it. Empty or
+    /// URL the window would load as Chromium resolved it. Empty or
     /// `about:blank` when the page fills the window in itself.
     pub fn url(&self) -> &str {
         &self.url
     }
 
-    /// The origin of the document the window would show. A window the page
-    /// fills in itself has the page's origin. A `blob:` URL has the origin of
-    /// the page that made it.
+    /// Origin of the document the window would show. A window the page fills
+    /// in itself has the page's origin. A `blob:` URL has the origin of the
+    /// page that made it.
     pub fn origin(&self) -> &Origin {
         &self.origin
     }
 
-    /// The origin of the page that asked.
+    /// Origin of the page that asked.
     pub fn opener_origin(&self) -> &Origin {
         &self.opener_origin
     }
 
-    /// Whether the user asked, by clicking a link or a button, rather than a
+    /// Whether the user asked by clicking a link or a button rather than a
     /// script on its own.
     pub fn user_gesture(&self) -> bool {
         self.user_gesture
     }
 
     /// What the page asked for (a tab, a popup or a window). `window.open`, a
-    /// `target=_blank` link and a form open a popup of the page that asked,
-    /// whatever the kind. A link clicked into a new tab or window opens an
+    /// `target=_blank` link and a form open a popup of the page that asked
+    /// regardless of the kind. A link clicked into a new tab or window opens an
     /// application window.
     pub fn kind(&self) -> NewWindowKind {
         self.kind
@@ -126,36 +125,36 @@ pub enum NewWindowKind {
     PictureInPicture,
 }
 
-/// The answer of [`App::on_new_window`](crate::App::on_new_window).
+/// Answer of [`App::on_new_window`](crate::App::on_new_window).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 #[non_exhaustive]
 pub enum NewWindowDecision {
     /// Kurogane's policy decides. A page of the application's own origin
-    /// gets a window, an `http` or `https` link the user clicked goes to the
-    /// system browser and anything else is refused.
+    /// gets a window. An `http` or `https` link the user clicked goes to the
+    /// system browser. Anything else is refused.
     #[default]
     Default,
 
-    /// Opens the page in a new window, whatever its origin. The
-    /// page reaches only the commands and events that
-    /// [`App::permit`](crate::App::permit) and its kin grant its origin.
+    /// A new window for the page regardless of its origin. The page reaches
+    /// only the commands and events that [`App::permit`](crate::App::permit)
+    /// and its kin grant its origin.
     Allow,
 
-    /// Opens no window.
+    /// No window.
     Deny,
 
-    /// Opens the URL in the system's default browser instead. Only an
-    /// `http` or `https` link the user clicked goes there; any other request
-    /// is refused.
+    /// System's default browser in place of a window. Only an `http` or
+    /// `https` link the user clicked goes there; any other request is
+    /// refused.
     OpenExternal,
 }
 
-/// Asks the application's hook, then applies its answer. Runs on CEF's UI
-/// thread inside `OnBeforePopup` or `OnOpenURLFromTab`, with no lock held. A
+/// Asks the application's hook and applies its answer. Runs on CEF's UI
+/// thread inside `OnBeforePopup` or `OnOpenURLFromTab` with no lock held. A
 /// hook that panics refuses the window; an error in the application's policy
 /// must not open what the policy might have kept out. An ending application
-/// opens nothing and asks no hook; that is checked again after the hook,
-/// which may have begun the end itself.
+/// opens nothing and asks no hook. The check repeats after the hook because
+/// the hook may have begun the end itself.
 pub(crate) fn decide(app: &AppHandle, request: &NewWindowRequest) -> Outcome {
     if app.is_ending() {
         debug!(
@@ -193,7 +192,7 @@ pub(crate) fn decide(app: &AppHandle, request: &NewWindowRequest) -> Outcome {
     outcome
 }
 
-/// The outcome of `decision` for `request` in the application of
+/// Returns the outcome of `decision` for `request` in the application of
 /// `app_origin`.
 fn resolve(
     decision: NewWindowDecision,
@@ -205,7 +204,7 @@ fn resolve(
             if !request.origin.is_opaque() && request.origin == *app_origin {
                 Outcome::Open
             } else if is_chromium_page(&request.url) {
-                // Pages cannot open these; Chromium's own UI can, DevTools'
+                // Pages cannot open these; Chromium's own UI such as DevTools can
                 Outcome::Open
             } else {
                 external_or_refused(&request.url, request.user_gesture)
@@ -225,7 +224,8 @@ mod tests {
         Origin::parse("app://app").unwrap()
     }
 
-    /// The outcome of `decision` for a request from the application's page.
+    /// Returns the outcome of `decision` for a request from the
+    /// application's page.
     fn outcome(decision: NewWindowDecision, url: &str, user_gesture: bool) -> Outcome {
         let request =
             NewWindowRequest::new(url, "app://app/index.html").with_user_gesture(user_gesture);
@@ -333,8 +333,8 @@ mod tests {
 
     #[test]
     fn an_application_of_an_opaque_origin_owns_no_page() {
-        // An opaque application origin (an App::url file: page) matches no
-        // page, the opaque ones included
+        // An opaque application origin (a file URL as App::url) matches no
+        // page including the opaque ones
         let request = NewWindowRequest::new("about:blank", "file:///app/index.html");
         assert_eq!(
             resolve(NewWindowDecision::Default, &request, &Origin::OPAQUE),

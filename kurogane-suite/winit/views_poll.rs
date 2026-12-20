@@ -1,14 +1,13 @@
-//! Winit and Kurogane in Views mode, pumped on every loop iteration.
+//! Winit and Kurogane in Views mode pumped on every loop iteration.
 //!
 //! Chromium owns the native window via the Views framework.
 //! The host application owns the outer winit event loop.
 //!
-//! This example calls Kurogane's pump() on every
-//! iteration of the event loop using ControlFlow::Poll.
+//! Kurogane's pump() runs on every iteration of the event loop under
+//! ControlFlow::Poll.
 //!
-//! This approach is generally useful for experimentation
-//! and debugging, but is not the most efficient production
-//! integration.
+//! This approach suits experimentation and debugging. It is not the most
+//! efficient production integration.
 
 use kurogane::App;
 use winit::application::ApplicationHandler;

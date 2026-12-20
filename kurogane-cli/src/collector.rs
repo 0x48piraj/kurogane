@@ -1,7 +1,7 @@
 //! Diagnostic data collection.
 //!
-//! This module gathers system, environment, CEF and GPU information into a
-//! serializable report suitable for both human-readable and JSON output.
+//! Gathers system, environment, CEF and GPU information into a serializable
+//! report for human-readable and JSON output.
 
 use serde::Serialize;
 use std::{collections::BTreeMap, process::Command};
@@ -66,13 +66,13 @@ pub enum GpuProbe {
     /// macOS or Windows display adapter.
     #[cfg(any(target_os = "macos", target_os = "windows"))]
     Adapter { name: String },
-    /// Linux `glxinfo` not installed.
+    /// Linux `glxinfo` is not installed.
     #[cfg(target_os = "linux")]
     Missing,
     /// Linux session without an X display to query.
     #[cfg(target_os = "linux")]
     NoDisplay,
-    /// Probe ran without naming a GPU; what it printed.
+    /// The probe ran without naming a GPU and printed `output`.
     Failed { output: String },
 }
 
@@ -83,7 +83,7 @@ pub struct GlRenderer {
     pub name: String,
     pub vendor: Option<String>,
     pub version: Option<String>,
-    /// Whether OpenGL renders on the GPU rather than in software
+    /// Whether OpenGL renders on the GPU rather than in software.
     pub accelerated: Option<bool>,
 }
 
@@ -203,7 +203,7 @@ mod env {
 
     pub fn collect() -> EnvInfo {
         let relevant_keys = [
-            // session
+            // Session
             "DISPLAY",
             "WAYLAND_DISPLAY",
             "XDG_SESSION_TYPE",
@@ -216,7 +216,7 @@ mod env {
             "NIXOS_OZONE_WL",
             "QT_QPA_PLATFORM",
             "SDL_VIDEODRIVER",
-            // runtime / linking
+            // Runtime / linking
             "CEF_PATH",
             "LD_LIBRARY_PATH",
             "DYLD_LIBRARY_PATH",
@@ -241,13 +241,13 @@ mod env {
 }
 
 mod cef {
-    //! The CEF the project's application loads.
+    //! CEF the project's application loads.
     use super::*;
     use crate::install::{CefSource, cef_path, find_cef, installed_cef_dir};
 
-    /// The runtime the project's application loads, the one `CEF_PATH`
-    /// names or else the installation of its CEF version, valid as `run`
-    /// and `bundle` count it.
+    /// Returns the runtime the project's application loads (the one
+    /// `CEF_PATH` names or else the installation of its CEF version). Its
+    /// validity matches what `run` and `bundle` accept.
     pub fn collect() -> CefInfo {
         let version = crate::install::project_cef_version();
         let (root, source) = match cef_path() {
@@ -429,7 +429,7 @@ OpenGL version string: 4.6 (Compatibility Profile) Mesa 26.2.3
 OpenGL ES profile version string: OpenGL ES 3.2 Mesa 26.2.3
 ";
 
-        /// Returns the renderer `probe` names, failing the test otherwise.
+        /// Returns the renderer `probe` names or fails the test.
         #[track_caller]
         fn renderer(probe: GpuProbe) -> GlRenderer {
             let GpuProbe::Renderer(renderer) = probe else {
@@ -438,7 +438,7 @@ OpenGL ES profile version string: OpenGL ES 3.2 Mesa 26.2.3
             renderer
         }
 
-        /// Returns what a failed `probe` printed, failing the test otherwise.
+        /// Returns what a failed `probe` printed or fails the test.
         #[track_caller]
         fn failure(probe: GpuProbe) -> String {
             let GpuProbe::Failed { output } = probe else {

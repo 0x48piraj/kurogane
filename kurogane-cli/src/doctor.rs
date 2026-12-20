@@ -1,8 +1,7 @@
 //! Environment and installation diagnostics.
 //!
-//! This module validates the local CEF installation, runtime discovery,
-//! build toolchain, GPU and project structure and presents the resulting
-//! health report to the user.
+//! Checks the local CEF installation, runtime discovery, build toolchain,
+//! GPU and project structure. Prints the results as a health report.
 
 use std::path::Path;
 
@@ -132,10 +131,10 @@ pub fn run(json: bool) -> Result<()> {
     let mut warn = 0;
     let mut fail = 0;
 
-    // One read of the project, for its CEF version and its workspace
+    // One read of the project for its CEF version and its workspace
     let metadata = MetadataCommand::new().exec();
 
-    // The CEF the project's application loads, as run and bundle find it
+    // CEF the project's application loads as run and bundle find it
     let version = match &metadata {
         Ok(metadata) => cef_version_of(metadata),
         Err(_) => env!("KUROGANE_CEF_VERSION").to_owned(),
@@ -210,7 +209,7 @@ pub fn run(json: bool) -> Result<()> {
 
     tui::blank();
 
-    // What `kurogane bundle` packages, with verified provenance
+    // What `kurogane bundle` packages once its provenance is verified
     let packaged = found.and_then(|cef| {
         let archive = packaged_archive(&cef, &version)?;
         Ok((cef, archive))
