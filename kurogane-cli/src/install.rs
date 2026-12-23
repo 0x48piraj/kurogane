@@ -147,7 +147,7 @@ pub(crate) fn project_cef_version() -> String {
 
 /// Returns the CEF version the resolved project in `metadata` loads or else
 /// the CLI's own. It is the version the project's tanso-sys was generated
-/// for (`156.0.15` in `156.0.0+156.0.15`).
+/// for (`156.0.35` in `156.0.0+156.0.35`).
 pub(crate) fn cef_version_of(metadata: &Metadata) -> String {
     metadata
         .packages
@@ -360,7 +360,7 @@ mod tests {
 
     use kurogane_layout::test_fixtures::{cef_runtime, tmp_dir};
 
-    const VERSION: &str = "156.0.15";
+    const VERSION: &str = "156.0.35";
 
     /// Writes a runtime in `dir` with CEF's notices whose `archive.json`
     /// names CEF `version` for `platform`.
@@ -370,7 +370,7 @@ mod tests {
             std::fs::write(root.join(notice), "notice").unwrap();
         }
         let name = format!(
-            "cef_binary_{version}+gcf671c0+chromium-156.0.8078.80_{platform}_minimal.tar.bz2"
+            "cef_binary_{version}+gee5e2fa+chromium-156.0.8078.149_{platform}_minimal.tar.xz"
         );
         std::fs::write(
             root.join("archive.json"),

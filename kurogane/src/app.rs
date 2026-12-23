@@ -1443,10 +1443,6 @@ impl App {
     ///
     /// CEF takes windowless rendering at startup only. An application that
     /// creates no offscreen browser leaves it off.
-    ///
-    /// On Linux it also puts ANGLE on EGL (Chromium's textures need it)
-    /// unless the application chose a backend with [`App::gpu_mode`] or a
-    /// `use-angle` flag.
     pub fn offscreen(mut self) -> Self {
         self.offscreen = true;
         self

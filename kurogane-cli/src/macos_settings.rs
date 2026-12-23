@@ -20,7 +20,7 @@ pub const CEF_MINIMUM_MACOS: MacosVersion = MacosVersion([13, 0, 0]);
 /// CEF whose `CEF_TARGET_SDK` [`CEF_MINIMUM_MACOS`] was read from. A test
 /// fails once Kurogane builds with another CEF.
 #[cfg(test)]
-const CEF_MINIMUM_MACOS_CHECKED_FOR: &str = "156.0.15";
+const CEF_MINIMUM_MACOS_CHECKED_FOR: &str = "156.0.35";
 
 /// Category of an application whose `[macos]` names none.
 const DEFAULT_CATEGORY: &str = "public.app-category.utilities";

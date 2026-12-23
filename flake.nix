@@ -16,7 +16,7 @@
         "aarch64-darwin"
       ];
 
-      cefVersion = "156.0.15";
+      cefVersion = "156.0.35";
     in
     inputs.flake-utils.lib.eachSystem supportedSystems (
       system:

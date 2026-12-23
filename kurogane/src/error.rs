@@ -636,7 +636,7 @@ mod tests {
                 path: "cef".into(),
                 location,
                 found: "a03e714".into(),
-                expected: "156.0.15".into(),
+                expected: "156.0.35".into(),
             }
             .to_string()
         };

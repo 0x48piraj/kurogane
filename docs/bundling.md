@@ -148,7 +148,7 @@ flowchart TD
 ```json
 {
   "type": "minimal",
-  "name": "cef_binary_156.0.15+gcf671c0+chromium-156.0.8078.80_linux64_minimal.tar.bz2",
+  "name": "cef_binary_156.0.35+gee5e2fa+chromium-156.0.8078.149_linux64_minimal.tar.xz",
   "sha1": "..."
 }
 ```
@@ -156,7 +156,7 @@ flowchart TD
 `export-cef-dir` writes it too. A distribution from `CEF_PATH` or the installation passes verification when:
 
 * **The runtime** is complete and carries CEF's notices.
-* **The CEF version** in the archive's name equals the project's exactly. The `+g<hash>` commit after it does not count. `156.0.15+gcf671c0` matches the expected `156.0.15` and `156.0.16` does not.
+* **The CEF version** in the archive's name equals the project's exactly. The `+g<hash>` commit after it does not count. `156.0.35+gee5e2fa` matches the expected `156.0.35` and `156.0.36` does not.
 * **The platform name** matches the current target.
 
 ### Resolution errors
@@ -187,7 +187,7 @@ These errors name `CEF_PATH` because `kurogane bundle` reinstalls a missing, inc
 The bundle copies the runtime straight from the resolved distribution. It is laid out flat as tanso writes it with libcef at its root. By construction the bundle leaves out:
 
 * **Development material:** `include/`, `cmake/`, `libcef_dll/`, `CMakeLists.txt` and `libcef.lib`
-* **Download records:** `archive.json` and the original `*.tar.bz2` archive
+* **Download records:** `archive.json` and the original `*.tar.xz` or `*.tar.bz2` archive
 * **CEF's sandbox bootstraps:** `bootstrap.exe` and `bootstrapc.exe` (see [Windows directory](#windows-directory---format-dir))
 
 Everything else the runtime needs is kept as it is. Every bundle also carries CEF's notices (`LICENSE.txt` and `CREDITS.html`). A macOS `.app` keeps them in `Contents/Resources/Chromium Embedded Framework/` outside the framework.

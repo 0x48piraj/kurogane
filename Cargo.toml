@@ -21,10 +21,10 @@ authors = [
 repository = "https://github.com/0x48piraj/kurogane"
 
 [workspace.dependencies]
-tanso = { version = "=156.0.0", git = "https://github.com/kurogane-rs/tanso", rev = "756c029167d2d20b9dea355d5e8dd32ecdceef39", default-features = false }
-tanso-sys = { version = "=156.0.0", git = "https://github.com/kurogane-rs/tanso", rev = "756c029167d2d20b9dea355d5e8dd32ecdceef39" }
-tanso-download = { version = "4.0.0", git = "https://github.com/kurogane-rs/tanso", rev = "756c029167d2d20b9dea355d5e8dd32ecdceef39" }
-tanso-build = { version = "=156.0.0", git = "https://github.com/kurogane-rs/tanso", rev = "756c029167d2d20b9dea355d5e8dd32ecdceef39" }
+tanso = { version = "=156.0.0", git = "https://github.com/kurogane-rs/tanso", rev = "d2ed8cf7ca7cf57032745f6f3e0bf8435ef2faa7", default-features = false }
+tanso-sys = { version = "=156.0.0", git = "https://github.com/kurogane-rs/tanso", rev = "d2ed8cf7ca7cf57032745f6f3e0bf8435ef2faa7" }
+tanso-download = { version = "4.0.0", git = "https://github.com/kurogane-rs/tanso", rev = "d2ed8cf7ca7cf57032745f6f3e0bf8435ef2faa7" }
+tanso-build = { version = "=156.0.0", git = "https://github.com/kurogane-rs/tanso", rev = "d2ed8cf7ca7cf57032745f6f3e0bf8435ef2faa7" }
 kurogane = { version = "=0.0.6-beta.1", path = "kurogane" }
 kurogane-build = { version = "=0.0.6-beta.1", path = "kurogane-build" }
 kurogane-cli = { path = "kurogane-cli" }

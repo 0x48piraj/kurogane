@@ -18,7 +18,10 @@ const DEV_ARTIFACTS: &[&str] = &[
 
 /// Returns whether `name` records the download an installation came from.
 fn is_download_record(name: &str) -> bool {
-    name.eq_ignore_ascii_case("archive.json") || name.to_ascii_lowercase().ends_with(".tar.bz2")
+    let lower = name.to_ascii_lowercase();
+    name.eq_ignore_ascii_case("archive.json")
+        || lower.ends_with(".tar.bz2")
+        || lower.ends_with(".tar.xz")
 }
 
 /// Returns whether a file in a CEF distribution goes into a bundle.
@@ -164,6 +167,11 @@ mod tests {
             "100MB of archive",
         )
         .unwrap();
+        fs::write(
+            dist.join("cef_binary_1.2.3_linux64_minimal.tar.xz"),
+            "100MB of archive",
+        )
+        .unwrap();
 
         let dest = dir.path().join("runtime");
         copy_runtime(&dist, &dest);
@@ -172,6 +180,11 @@ mod tests {
         assert!(
             !dest
                 .join("cef_binary_1.2.3_linux64_minimal.tar.bz2")
+                .exists()
+        );
+        assert!(
+            !dest
+                .join("cef_binary_1.2.3_linux64_minimal.tar.xz")
                 .exists()
         );
         assert!(

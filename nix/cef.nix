@@ -11,8 +11,8 @@
 
 let
   version = cefVersion;
-  gitRevision = "cf671c0";
-  chromiumVersion = "156.0.8078.80";
+  gitRevision = "ee5e2fa";
+  chromiumVersion = "156.0.8078.149";
 
   platform =
     {
@@ -32,11 +32,18 @@ let
   # Archive SHA-1 published in the CEF build index
   sha1 =
     {
-      "x86_64-linux" = "09235427222e026a4f34399742df27c5d98a4f8a";
-      "aarch64-linux" = "85602db8e813ad824b45ae54218476aa3d91d561";
-      "aarch64-darwin" = "bcdd1877edb300b0fb91d8f71c0b14aae256cd0f";
+      "x86_64-linux" = "0a67d621190535e2c959dce5a8d8668cdbbf0fbd";
+      "aarch64-linux" = "367ce2e0ef2e4f61068cbe95efbdff3c0a4b2a52";
+      "aarch64-darwin" = "14032aaff696366d738ad54868cb7e52f4c610cb";
     }
     .${stdenv.hostPlatform.system};
+
+  darwinHash = "sha256-DlWBNT8q+g3MUUoR5kpp47Fo2gTV6F2SuMggtphH1v0=";
+
+  linuxSrcHashes = {
+    aarch64-linux = "sha256-C4RgEVF9jnEq3Q7LK1ZCyLwj4QwIhcReyniBmljipXU=";
+    x86_64-linux = "sha256-l8/AID2u9JPbcGoXcVXUX/CG9vNMbPfdqYacEfjK5mM=";
+  };
 
   cef =
     if stdenv.hostPlatform.isDarwin then
@@ -45,13 +52,9 @@ let
         inherit version;
 
         src = fetchurl {
-          url = "https://cef-builds.spotifycdn.com/cef_binary_${version}+g${gitRevision}+chromium-${chromiumVersion}_${platform}_minimal.tar.bz2";
+          url = "https://cef-builds.spotifycdn.com/cef_binary_${version}+g${gitRevision}+chromium-${chromiumVersion}_${platform}_minimal.tar.xz";
 
-          hash =
-            {
-              "aarch64-darwin" = "sha256-on8dhW6EBHZX7SoUyvNV+wRIDE/hlj8EJJqKMYSvHDA=";
-            }
-            .${stdenv.hostPlatform.system};
+          hash = darwinHash;
         };
 
         dontConfigure = true;
@@ -64,13 +67,14 @@ let
     else
       (cef-binary.override {
         inherit version gitRevision chromiumVersion;
-
-        srcHashes = {
-          aarch64-linux = "sha256-gGZjqeyiqPe+GFSAzn53nFhktc3VK9d0iQU72xkz/rg=";
-          x86_64-linux = "sha256-aHP5dbsEcxZoDqGDmYDtW9TDPIzUzkV2HJQhGFZgU4g=";
-        };
+        srcHashes = linuxSrcHashes;
       }).overrideAttrs
         (old: {
+          src = fetchurl {
+            url = "https://cef-builds.spotifycdn.com/cef_binary_${version}+g${gitRevision}+chromium-${chromiumVersion}_${platform}_minimal.tar.xz";
+            hash = linuxSrcHashes.${stdenv.hostPlatform.system};
+          };
+
           # CEF bundles ANGLE in libcef.so; patch only libraries present in the archive
           # Goes away when https://github.com/NixOS/nixpkgs/pull/571896 lands
           installPhase = lib.concatMapStringsSep "\n" (
@@ -98,7 +102,7 @@ let
     destination = "/archive.json";
     text = builtins.toJSON {
       type = "minimal";
-      name = "cef_binary_${cefVersion}+g${gitRevision}+chromium-${chromiumVersion}_${platform}_minimal.tar.bz2";
+      name = "cef_binary_${cefVersion}+g${gitRevision}+chromium-${chromiumVersion}_${platform}_minimal.tar.xz";
       inherit sha1;
     };
   };
