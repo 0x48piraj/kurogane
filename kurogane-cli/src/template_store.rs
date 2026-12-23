@@ -5,11 +5,12 @@
 //! fetch generates from the last snapshot.
 
 use std::fs;
-use std::io::IsTerminal;
+use std::io::{ErrorKind, IsTerminal};
 use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
 use std::time::SystemTime;
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail};
 
 use crate::tui;
 
@@ -205,50 +206,42 @@ fn age(snapshot: &Path) -> String {
 /// Clones the git template at `url` with its submodules into `into` and keeps
 /// only the files.
 ///
-/// The clone takes the settings cargo-generate uses. HTTP clones are shallow;
-/// the user's credential helpers, SSH agent and keys authenticate; prompts
-/// appear only when `interactive` holds and a terminal is attached.
+/// The user's git makes the clone with its own configuration and credentials
+/// and prints its own errors. It asks for credentials only when `interactive`
+/// holds and a terminal is attached.
 pub(crate) fn clone(url: &str, into: &Path, interactive: bool) -> Result<()> {
     let prompts = interactive && std::io::stdin().is_terminal() && std::io::stderr().is_terminal();
-    let authenticator = auth_git2::GitAuthenticator::default()
-        .try_password_prompt(if prompts { 3 } else { 0 })
-        .prompt_ssh_key_password(prompts);
-    let config = git2::Config::open_default().map_err(git_error)?;
-    let fetch_options = || {
-        let mut callbacks = git2::RemoteCallbacks::new();
-        callbacks.credentials(authenticator.credentials(&config));
-        let mut proxy = git2::ProxyOptions::new();
-        proxy.auto();
-        let mut options = git2::FetchOptions::new();
-        options.remote_callbacks(callbacks).proxy_options(proxy);
-        options
+
+    let mut git = Command::new("git");
+    git.args([
+        "clone",
+        "--quiet",
+        "--depth=1",
+        "--recurse-submodules",
+        "--",
+    ])
+    .arg(url)
+    .arg(into);
+    if !prompts {
+        // Git Credential Manager opens windows of its own
+        git.env("GIT_TERMINAL_PROMPT", "0")
+            .env("GCM_INTERACTIVE", "never")
+            .stdin(Stdio::null());
+    }
+
+    let status = match git.status() {
+        Err(e) if e.kind() == ErrorKind::NotFound => {
+            bail!("git not found; install it from https://git-scm.com/downloads")
+        }
+        result => result.context("failed to run git")?,
     };
-
-    let mut options = fetch_options();
-    if url.starts_with("https://") || url.starts_with("http://") {
-        options.depth(1);
+    if !status.success() {
+        bail!("git clone failed ({status})");
     }
-    let repo = git2::build::RepoBuilder::new()
-        .fetch_options(options)
-        .clone(url, into)
-        .map_err(git_error)?;
 
-    for mut submodule in repo.submodules().map_err(git_error)? {
-        let mut update = git2::SubmoduleUpdateOptions::new();
-        update.fetch(fetch_options());
-        submodule
-            .update(true, Some(&mut update))
-            .map_err(git_error)?;
-    }
-    drop(repo);
-
-    let git = into.join(".git");
-    fs::remove_dir_all(&git).with_context(|| format!("failed to remove {}", git.display()))
-}
-
-/// Returns the message of a libgit2 error without its class and code.
-fn git_error(error: git2::Error) -> anyhow::Error {
-    anyhow::anyhow!("{}", error.message().trim_end())
+    let repository = into.join(".git");
+    fs::remove_dir_all(&repository)
+        .with_context(|| format!("failed to remove {}", repository.display()))
 }
 
 #[cfg(test)]
@@ -363,14 +356,23 @@ mod tests {
     fn a_clone_keeps_the_files_alone() {
         let dir = tempfile::tempdir().unwrap();
         let origin = dir.path().join("origin");
-        let repo = git2::Repository::init(&origin).unwrap();
+        let git = |args: &[&str]| {
+            let status = Command::new("git")
+                .arg("-C")
+                .arg(&origin)
+                .args(["-c", "user.name=t", "-c", "user.email=t@example.com"])
+                .args(["-c", "commit.gpgsign=false"])
+                .args(args)
+                .status()
+                .unwrap();
+            assert!(status.success(), "git {args:?}");
+        };
+
+        fs::create_dir(&origin).unwrap();
         fs::write(origin.join("Cargo.toml"), "template").unwrap();
-        let mut index = repo.index().unwrap();
-        index.add_path(Path::new("Cargo.toml")).unwrap();
-        let tree = repo.find_tree(index.write_tree().unwrap()).unwrap();
-        let author = git2::Signature::now("t", "t@example.com").unwrap();
-        repo.commit(Some("HEAD"), &author, &author, "template", &tree, &[])
-            .unwrap();
+        git(&["init", "--quiet"]);
+        git(&["add", "."]);
+        git(&["commit", "--quiet", "--message=template"]);
 
         let into = dir.path().join("clone");
         clone(origin.to_str().unwrap(), &into, false).unwrap();

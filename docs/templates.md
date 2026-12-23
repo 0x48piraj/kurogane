@@ -45,7 +45,7 @@ kurogane new --template https://gitlab.com/user/repo
 kurogane new --template ./my-template
 ```
 
-`--template` takes a local path, a git URL or a cargo-generate shorthand (`gh:`, `gl:`, `bb:`, `sr:` or `user/repo` for GitHub). Private repositories use your git credentials and SSH agent.
+`--template` takes a local path, a git URL or a cargo-generate shorthand (`gh:`, `gl:`, `bb:`, `sr:` or `user/repo` for GitHub). Git templates need `git` on your `PATH`. Private repositories use the credentials and SSH keys `git` already has.
 
 A git template comes from its default branch. Every run fetches it again into a snapshot in Kurogane's cache. A run that cannot fetch it generates from the last snapshot and says how old it is. `kurogane clean` removes the snapshots.
 

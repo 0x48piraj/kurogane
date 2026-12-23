@@ -83,6 +83,7 @@ fn generate(
         destination: Some(destination.to_owned()),
         vcs: Some(Vcs::None),
         no_workspace: true,
+        no_fmt: true,
         init,
         define: answers.defines.clone(),
         template_values_file: answers.values.as_deref().map(values_file).transpose()?,

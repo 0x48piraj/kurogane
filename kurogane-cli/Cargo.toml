@@ -15,12 +15,10 @@ path = "src/main.rs"
 [dependencies]
 kurogane-layout.workspace = true
 anyhow = "1"
-auth-git2 = "0.6.0"
-cargo-generate = "0.23.14"
+cargo-generate = { version = "0.26.1", default-features = false }
 cargo_metadata = "0.23.1"
 clap = { version = "4", features = ["derive"] }
 dirs = "6"
-git2 = { version = "0.21.0", default-features = false, features = ["https", "ssh"] }
 tanso-download.workspace = true
 serde = { version = "1", features = ["derive"] }
 serde_json = "1.0"

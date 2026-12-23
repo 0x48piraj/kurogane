@@ -117,14 +117,17 @@
             cargoExtraArgs = "-p kurogane-cli";
 
             nativeBuildInputs = commonArgs.nativeBuildInputs ++ [ pkgs.makeWrapper ];
+            nativeCheckInputs = [ pkgs.gitMinimal ];
 
             # Cargo runs outside stdenv; specifically provide its build dependencies
             # On macOS rustc otherwise targets an older macOS than Nix's Rust standard library
+            # The user's git comes first; it holds their credential helpers
             postInstall = ''
               wrapProgram $out/bin/kurogane \
                 --prefix LIBRARY_PATH : ${pkgs.lib.makeLibraryPath commonArgs.buildInputs} \
                 --set CEF_PATH ${cef} \
                 --prefix PATH : ${pkgs.lib.makeBinPath commonArgs.nativeBuildInputs} \
+                --suffix PATH : ${pkgs.lib.makeBinPath [ pkgs.gitMinimal ]} \
                 --prefix LD_LIBRARY_PATH : ${
                   pkgs.lib.makeLibraryPath (commonArgs.buildInputs ++ [ pkgs.stdenv.cc.cc ])
                 } \

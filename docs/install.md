@@ -249,4 +249,5 @@ The CLI is all the installers put on your machine. Building and running apps als
 | Visual Studio C++ Build Tools | Windows | Visual Studio Installer, workload *Desktop development with C++* (includes the Windows SDK) |
 | Xcode Command Line Tools | macOS | `xcode-select --install` |
 | C compiler and Chromium's libraries | Linux | Debian/Ubuntu: `sudo apt install build-essential libnss3 libgtk-3-0 libgbm1 libxkbcommon0 libasound2` (Ubuntu 24.04: `libgtk-3-0t64 libasound2t64`); Fedora: `sudo dnf install gcc nss gtk3 mesa-libgbm libxkbcommon alsa-lib` |
+| Git | `kurogane new` with an official starter or another git template | [git-scm.com](https://git-scm.com/downloads) |
 | Node.js | starters with a JavaScript frontend | [nodejs.org](https://nodejs.org) |
