@@ -10,13 +10,16 @@ use objc2::{
 };
 use objc2_app_kit::{
     NSApp, NSApplication, NSApplicationActivationPolicy, NSApplicationDelegate,
-    NSApplicationTerminateReply, NSEventModifierFlags, NSMenu, NSMenuItem, NSRunningApplication,
+    NSApplicationTerminateReply, NSEventModifierFlags, NSEventType, NSMenu, NSMenuItem,
+    NSRunningApplication,
 };
 use objc2_foundation::NSString;
+use tanso::{Browser, ImplWindow};
 
 use crate::error::RuntimeError;
 use crate::platform::macos::application::SimpleApplication;
 use crate::runtime::{AppHandle, RuntimeServices};
+use crate::shortcuts;
 
 /// Application for the Objective-C `terminate:` override held weakly. The
 /// static lasts as long as the process and must not keep the application's
@@ -317,6 +320,11 @@ define_class! {
         /// chain does.
         #[unsafe(method(closeWindow:))]
         fn close_window(&self, sender: Option<&AnyObject>) {
+            if from_key_equivalent()
+                && self.key_shortcut(shortcuts::MACOS_CLOSE_CHORD) == Some(true)
+            {
+                return;
+            }
             // SAFETY: `performClose:` takes the sender as its one object
             unsafe {
                 NSApp(self.mtm()).sendAction_to_from(sel!(performClose:), None, sender);
@@ -326,6 +334,11 @@ define_class! {
         /// Quits as `terminate:` does.
         #[unsafe(method(quit:))]
         fn quit(&self, sender: Option<&AnyObject>) {
+            if from_key_equivalent()
+                && self.key_shortcut(shortcuts::MACOS_QUIT_CHORD) == Some(true)
+            {
+                return;
+            }
             NSApp(self.mtm()).terminate(sender);
         }
 
@@ -350,6 +363,59 @@ impl KuroganeMenuActions {
         // designated initializer
         unsafe { msg_send![super(this), init] }
     }
+
+    /// Asks the application about the default menu's key equivalent `chord`
+    /// for the key window. Returns None when no browser is found.
+    fn key_shortcut(&self, chord: shortcuts::Chord) -> Option<bool> {
+        let app = APP.get().and_then(AppHandle::upgrade)?;
+        let browser = key_window_browser(&app)?;
+        crate::client::shortcut_chord(&app, &browser, chord)
+    }
+}
+
+/// Returns whether the current event is a key equivalent.
+fn from_key_equivalent() -> bool {
+    let Some(mtm) = MainThreadMarker::new() else {
+        return false;
+    };
+    NSApp(mtm)
+        .currentEvent()
+        .is_some_and(|event| matches!(event.r#type(), NSEventType::KeyDown | NSEventType::KeyUp))
+}
+
+/// Returns the browser in the application's key window (None for no window
+/// or another application's window).
+fn key_window_browser(app: &AppHandle) -> Option<Browser> {
+    let mtm = MainThreadMarker::new()?;
+    // SAFETY: `keyWindow` takes no arguments and returns an NSWindow pointer
+    // or nil on the main thread
+    let window: *mut AnyObject = unsafe { msg_send![&*NSApp(mtm), keyWindow] };
+    if window.is_null() {
+        return None;
+    }
+    // SAFETY: `contentView` takes no arguments and returns an NSView pointer
+    // or nil for the live NSWindow on the main thread
+    let view: *mut AnyObject = unsafe { msg_send![window, contentView] };
+    if view.is_null() {
+        return None;
+    }
+    let handle = view.cast::<std::ffi::c_void>();
+    let windows: Vec<_> = {
+        let reg = app.registry();
+        reg.windows
+            .iter()
+            .map(|(&id, entry)| (id, entry.window.clone()))
+            .collect()
+    };
+    let id = windows
+        .into_iter()
+        .find_map(|(id, window)| (window.window_handle() == handle).then_some(id))?;
+    let browser = {
+        let reg = app.registry();
+        let browser_id = reg.windows.browser_for_window(id)?;
+        reg.browsers.get(browser_id)?.browser.clone()
+    };
+    Some(browser)
 }
 
 define_class! {

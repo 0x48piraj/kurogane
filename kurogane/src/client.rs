@@ -642,6 +642,32 @@ fn key_event(app: &AppHandle, browser: &Browser, event: &KeyEvent) -> i32 {
     }
 }
 
+/// Answers a window accelerator or menu key equivalent for `chord` in
+/// `browser`. Returns None when `chord` is no shortcut of Kurogane's and
+/// whether the key was handled otherwise. In the find bar a shortcut the
+/// application gives the page first runs after the find bar lets the key
+/// through.
+pub(crate) fn shortcut_chord(
+    app: &AppHandle,
+    browser: &Browser,
+    chord: shortcuts::Chord,
+) -> Option<bool> {
+    let shortcut = chord.shortcut()?;
+    let browser_id = app.registry().browsers.find_id_by_browser(browser);
+    let press = KeyPress::from_chord(
+        chord.key(),
+        chord.modifiers(),
+        browser_id,
+        shortcut.command(),
+    );
+    match keys::before_page(keys::decide(app, &press), Some(shortcut)) {
+        Route::Taken => Some(true),
+        Route::Run(name) => Some(run_shortcut(browser, name)),
+        Route::PageFirst => shortcut.name().map(|name| run_shortcut(browser, name)),
+        Route::On => Some(false),
+    }
+}
+
 /// Runs the Chromium command of name `name` for a key that went to
 /// `browser` as Chromium runs one of its own shortcuts. The command handler
 /// asks the application about it (crate::chrome_commands). Returns false

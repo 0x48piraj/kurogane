@@ -70,6 +70,43 @@ impl KeyPress {
         self.code
     }
 
+    /// Press of the shortcut chord `virtual_key` with CEF flags
+    /// `modifiers` reported by a window accelerator or menu action. The
+    /// event's native code, character, repeat flag and focus are not known;
+    /// the physical code is the US-layout key and the press counts as in an
+    /// editable field.
+    pub(crate) fn from_chord(
+        virtual_key: u32,
+        modifiers: u32,
+        browser: Option<BrowserId>,
+        command: Option<ChromeCommand>,
+    ) -> Self {
+        let modifiers = Modifiers::from_flags(modifiers);
+        let [unshifted, shifted] = us_characters(virtual_key).unwrap_or(['\0', '\0']);
+        let key = if unshifted == '\0' {
+            LogicalKey::from_virtual_key(virtual_key).unwrap_or(LogicalKey::Unidentified)
+        } else {
+            let shift = if unshifted.is_ascii_alphabetic() {
+                modifiers.shift() != modifiers.has(flag::CAPS_LOCK_ON)
+            } else {
+                modifiers.shift()
+            };
+            LogicalKey::Character((if shift { shifted } else { unshifted }).to_string())
+        };
+        let code =
+            PhysicalCode::from_us_virtual_key(virtual_key).unwrap_or(PhysicalCode::Unidentified);
+        Self {
+            code,
+            key,
+            text: None,
+            virtual_key,
+            modifiers,
+            in_editable_field: true,
+            browser,
+            command,
+        }
+    }
+
     /// What the key means in the layout (the character it types without
     /// Ctrl or Cmd or a named key). Shift+W is `"W"` and Ctrl+W `"w"`.
     pub fn key(&self) -> &LogicalKey {
@@ -220,6 +257,11 @@ impl Modifiers {
     pub const CAPS_LOCK: Self = Self(flag::CAPS_LOCK_ON);
     /// Num Lock. macOS has none.
     pub const NUM_LOCK: Self = Self(flag::NUM_LOCK_ON);
+
+    /// Modifiers from CEF event flags `flags`.
+    pub(crate) fn from_flags(flags: u32) -> Self {
+        Self(flags)
+    }
 
     fn has(self, flag: u32) -> bool {
         self.0 & flag != 0
@@ -463,6 +505,30 @@ mod tests {
             assert_eq!(press.key(), &key, "{virtual_key:#x}");
             assert_eq!(press.text(), None, "{virtual_key:#x}");
         }
+    }
+
+    #[test]
+    fn a_chord_names_the_key_and_its_command() {
+        let primary = if cfg!(target_os = "macos") {
+            flag::COMMAND_DOWN
+        } else {
+            flag::CONTROL_DOWN
+        };
+        let close = KeyPress::from_chord(0x57, primary, None, None);
+        assert_eq!(close.code(), PhysicalCode::KeyW);
+        assert_eq!(close.key(), &LogicalKey::Character("w".into()));
+        assert_eq!(close.text(), None);
+        assert!(close.modifiers().primary());
+        assert!(close.in_editable_field());
+        assert!(!close.repeat());
+
+        let close_window = KeyPress::from_chord(0x57, primary | flag::SHIFT_DOWN, None, None);
+        assert_eq!(close_window.key(), &LogicalKey::Character("W".into()));
+
+        let alt_f4 = KeyPress::from_chord(0x73, flag::ALT_DOWN, None, None);
+        assert_eq!(alt_f4.code(), PhysicalCode::F4);
+        assert_eq!(alt_f4.key(), &LogicalKey::F4);
+        assert!(alt_f4.modifiers().alt());
     }
 
     #[test]

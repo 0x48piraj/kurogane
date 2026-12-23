@@ -974,7 +974,9 @@ impl App {
     }
 
     /// Sees each key the user presses in a window of the application's
-    /// before the page and any shortcut do. Decides where the key goes.
+    /// before the page and any shortcut do. Keys typed into Chromium's find
+    /// bar reach it only for the shortcuts that close the window or quit;
+    /// the find bar's other keys stay Chromium's. Decides where the key goes.
     ///
     /// The hook is asked about each key press and its repeats while held. It
     /// is never asked about a release or the character a key types.

@@ -594,6 +594,10 @@ wrap_window_delegate! {
             self.app.registry().windows.set_restored(self.window_id, initial);
 
             window.add_child_view(&mut (&self.browser_view).into());
+            // The page's shortcut path handles these keys first; in
+            // Chromium's find bar the window accelerator asks on_key first
+            #[cfg(not(target_os = "macos"))]
+            crate::shortcuts::register_window_accelerators(window);
             if let Opening::Application(options) = &self.opening
                 && let Some(title) = options.fixed_title()
             {
@@ -661,6 +665,27 @@ wrap_window_delegate! {
         fn on_window_destroyed(&self, _window: &mut Window) {
             debug!("[Window] {} destroyed", self.window_id.as_u32());
             self.app.registry().windows.unregister(self.window_id);
+        }
+
+        #[cfg(not(target_os = "macos"))]
+        fn on_accelerator(
+            &self,
+            _window: &mut Window,
+            command_id: std::os::raw::c_int,
+        ) -> std::os::raw::c_int {
+            let Some(chord) = crate::shortcuts::accelerator_chord(command_id) else {
+                return 0;
+            };
+            let Some(browser) = self.browser_view.browser() else {
+                return 0;
+            };
+            let handled =
+                crate::client::shortcut_chord(&self.app, &browser, chord) == Some(true);
+            debug!(
+                "[Window] {} accelerator {command_id} handled: {handled}",
+                self.window_id.as_u32()
+            );
+            if handled { 1 } else { 0 }
         }
 
         // tanso answers 0 for a callback left out where CEF's C++ defaults

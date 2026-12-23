@@ -10,8 +10,15 @@
 //!
 //! Chromium's reserved keys for commands Kurogane refuses (new tabs, new
 //! windows and switching tabs) are ordinary keys the page gets first.
+//!
+//! Keys in Chromium's find bar reach no page. The window's accelerators and
+//! the default macOS menu's key equivalents send the shortcuts run before
+//! the page through the same decision.
 
 use std::ffi::CStr;
+
+#[cfg(not(target_os = "macos"))]
+use tanso::ImplWindow;
 
 use crate::chrome_commands::{self, ChromeCommand};
 use crate::keys::{Modifiers, flag};
@@ -76,6 +83,30 @@ const CMD: u32 = flag::COMMAND_DOWN;
 /// match on it. A letter's code follows the keyboard layout.
 type VirtualKey = u32;
 
+/// Shortcut chord as a Windows virtual-key code and CEF modifier flags.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Chord {
+    key: u32,
+    modifiers: u32,
+}
+
+impl Chord {
+    /// Windows virtual-key code of the chord.
+    pub(crate) fn key(self) -> u32 {
+        self.key
+    }
+
+    /// CEF event flags of the keys held with the chord.
+    pub(crate) fn modifiers(self) -> u32 {
+        self.modifiers
+    }
+
+    /// Returns the shortcut the chord runs.
+    pub(crate) fn shortcut(self) -> Option<Shortcut> {
+        shortcut_for(self.key, Modifiers::from_flags(self.modifiers))
+    }
+}
+
 /// Returns the virtual key of uppercase ASCII letter `letter`.
 const fn letter(letter: char) -> VirtualKey {
     letter as VirtualKey
@@ -124,6 +155,20 @@ const BEFORE_PAGE: &[(VirtualKey, u32, &CStr)] = &[
     (letter('W'), CMD | SHIFT, c"IDC_CLOSE_WINDOW"),
     (letter('Q'), CMD, c"IDC_EXIT"),
 ];
+
+/// Chord of the default macOS menu's Close item.
+#[cfg(target_os = "macos")]
+pub(crate) const MACOS_CLOSE_CHORD: Chord = Chord {
+    key: letter('W'),
+    modifiers: CMD,
+};
+
+/// Chord of the default macOS menu's Quit item.
+#[cfg(target_os = "macos")]
+pub(crate) const MACOS_QUIT_CHORD: Chord = Chord {
+    key: letter('Q'),
+    modifiers: CMD,
+};
 
 /// Shortcuts run once the page lets the key through. Their keys are
 /// Chromium's on Windows and Linux and Chrome's main menu's on macOS.
@@ -193,6 +238,48 @@ const REFUSED: &[(VirtualKey, u32)] = &[
 #[cfg(target_os = "macos")]
 const REFUSED: &[(VirtualKey, u32)] = &[];
 
+/// First command ID of Kurogane's window accelerators for shortcuts run
+/// before the page.
+#[cfg(not(target_os = "macos"))]
+const ACCELERATOR_FIRST: std::os::raw::c_int = 0x4000_0000;
+
+/// Registers Kurogane's close and quit shortcuts as window accelerators.
+///
+/// CEF's normal priority leaves the page's keys to the keyboard handler and
+/// lets the focused find bar trigger the accelerator.
+#[cfg(not(target_os = "macos"))]
+pub(crate) fn register_window_accelerators(window: &mut tanso::Window) {
+    fn pressed(on: bool) -> std::os::raw::c_int {
+        if on { 1 } else { 0 }
+    }
+
+    for (index, &(key, modifiers, _)) in BEFORE_PAGE.iter().enumerate() {
+        let Ok(index) = std::os::raw::c_int::try_from(index) else {
+            continue;
+        };
+        let Ok(key_code) = std::os::raw::c_int::try_from(key) else {
+            continue;
+        };
+        window.set_accelerator(
+            ACCELERATOR_FIRST + index,
+            key_code,
+            pressed(modifiers & SHIFT != 0),
+            pressed(modifiers & CTRL != 0),
+            pressed(modifiers & ALT != 0),
+            0,
+        );
+    }
+}
+
+/// Returns the chord of window accelerator `command_id` (None for one not
+/// Kurogane's).
+#[cfg(not(target_os = "macos"))]
+pub(crate) fn accelerator_chord(command_id: std::os::raw::c_int) -> Option<Chord> {
+    let index = usize::try_from(command_id.checked_sub(ACCELERATOR_FIRST)?).ok()?;
+    let &(key, modifiers, _) = BEFORE_PAGE.get(index)?;
+    Some(Chord { key, modifiers })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -231,6 +318,34 @@ mod tests {
         for (i, chord) in all.iter().enumerate() {
             assert!(!all[i + 1..].contains(chord), "{chord:?} is listed twice");
         }
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    #[test]
+    fn every_before_page_shortcut_has_one_window_accelerator() {
+        for (index, &(key, modifiers, name)) in BEFORE_PAGE.iter().enumerate() {
+            let command_id = ACCELERATOR_FIRST + std::os::raw::c_int::try_from(index).unwrap();
+            let chord = accelerator_chord(command_id).expect("registered");
+            assert_eq!(chord.key(), key);
+            assert_eq!(chord.modifiers(), modifiers);
+            assert_eq!(chord.shortcut(), Some(Shortcut::BeforePage(name)));
+        }
+        assert_eq!(accelerator_chord(ACCELERATOR_FIRST - 1), None);
+        let end = ACCELERATOR_FIRST + std::os::raw::c_int::try_from(BEFORE_PAGE.len()).unwrap();
+        assert_eq!(accelerator_chord(end), None);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn the_macos_menu_chords_run_the_before_page_shortcuts() {
+        assert_eq!(
+            MACOS_CLOSE_CHORD.shortcut(),
+            Some(Shortcut::BeforePage(c"IDC_CLOSE_TAB"))
+        );
+        assert_eq!(
+            MACOS_QUIT_CHORD.shortcut(),
+            Some(Shortcut::BeforePage(c"IDC_EXIT"))
+        );
     }
 
     #[test]

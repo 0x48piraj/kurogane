@@ -1133,10 +1133,22 @@ impl PhysicalCode {
             .map(|row| row.0)
     }
 
+    /// Returns the key whose Windows virtual key in the US layout is
+    /// `virtual_key` (None for one with none).
+    pub(crate) fn from_us_virtual_key(virtual_key: u32) -> Option<Self> {
+        NATIVE
+            .iter()
+            .find(|row| row.4 != 0 && u32::from(row.4) == virtual_key)
+            .map(|row| row.0)
+    }
+
     /// Returns the key's row of native codes (None for a key Chromium names
     /// no codes for).
     fn native(self) -> Option<&'static (PhysicalCode, u16, u16, u16, u16)> {
-        NATIVE.iter().find(|row| row.0 == self)
+        NATIVE
+            .binary_search_by_key(&self, |row| row.0)
+            .ok()
+            .map(|index| &NATIVE[index])
     }
 
     /// Returns the key's Windows scan code (None for one Chromium names none
@@ -1435,3 +1447,30 @@ const NATIVE: [(PhysicalCode, u16, u16, u16, u16); 197] = [
     (PhysicalCode::WakeUp, 0xe063, 0x0097, 0xffff, 0x00),
     (PhysicalCode::ZoomToggle, 0x0000, 0x017c, 0xffff, 0xfb),
 ];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_native_table_is_ordered_by_key() {
+        assert!(NATIVE.windows(2).all(|rows| rows[0].0 < rows[1].0));
+        for row in NATIVE {
+            assert_eq!(PhysicalCode::native(row.0), Some(&row));
+        }
+        assert!(PhysicalCode::Unidentified.native().is_none());
+    }
+
+    #[test]
+    fn us_virtual_keys_name_their_place() {
+        for (virtual_key, code) in [
+            (0x57, PhysicalCode::KeyW),
+            (0x51, PhysicalCode::KeyQ),
+            (0x73, PhysicalCode::F4),
+        ] {
+            assert_eq!(PhysicalCode::from_us_virtual_key(virtual_key), Some(code));
+        }
+        assert_eq!(PhysicalCode::from_us_virtual_key(0), None);
+        assert_eq!(PhysicalCode::from_us_virtual_key(0xffff), None);
+    }
+}
