@@ -1386,6 +1386,10 @@ impl AppInstance {
     /// browser can have; [`RuntimeError::ShuttingDown`] once
     /// [`AppHandle::shutdown`] has begun;
     /// [`RuntimeError::BrowserCreationFailed`] when CEF creates no browser.
+    #[cfg_attr(
+        feature = "gpu-frames",
+        doc = "With the `gpu-frames` feature, [`RuntimeError::GpuFramesNotEnabled`] without [`App::gpu_frames`](crate::App::gpu_frames) for [`FrameSink::gpu_frames`](crate::FrameSink::gpu_frames) options, and [`RuntimeError::GpuFramesUnavailable`] when the machine offers no GPU the ring runs on."
+    )]
     pub fn create_offscreen_browser(
         &self,
         url: &str,

@@ -156,6 +156,8 @@ mod tests {
         let mut view = View::new(100, 100, 1.0);
         view.set_origin(50, 50);
         assert_eq!(view.screen_point(i32::MAX, i32::MAX), (i32::MAX, i32::MAX));
+        view.set_origin(-50, -50);
+        assert_eq!(view.screen_point(i32::MIN, i32::MIN), (i32::MIN, i32::MIN));
     }
 
     #[test]

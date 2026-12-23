@@ -1069,11 +1069,15 @@ wrap_context_menu_handler! {
 wrap_frame_handler! {
     pub struct KuroganeFrameHandler {
         app: AppHandle,
+        offscreen: Option<OffscreenClient>,
     }
 
     impl FrameHandler {
         // A frame's document ends with its last notification
         fn on_frame_destroyed(&self, _browser: &mut Browser, frame: &mut Frame) {
+            if let Some(offscreen) = &self.offscreen {
+                crate::offscreen::field::frame_gone(offscreen, frame);
+            }
             self.app.router().frame_gone(frame);
         }
     }
@@ -1427,7 +1431,10 @@ wrap_client! {
         }
 
         fn frame_handler(&self) -> Option<FrameHandler> {
-            Some(KuroganeFrameHandler::new(self.app.clone()))
+            Some(KuroganeFrameHandler::new(
+                self.app.clone(),
+                self.surface.offscreen().cloned(),
+            ))
         }
 
         fn load_handler(&self) -> Option<LoadHandler> {

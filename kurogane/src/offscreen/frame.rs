@@ -19,7 +19,9 @@ pub enum Layer<F> {
     /// Frame of the page.
     View(F),
     /// Frame of the popup the page shows (a `<select>`'s for example) with its
-    /// place over the view in pixels.
+    /// place over the view in pixels. A popup that fits the view stays inside
+    /// it. A popup larger than the view starts at the view's top-left and its
+    /// place reaches past the view; the host crops it.
     Popup { frame: F, place: PixelRect },
     /// The popup is gone; the view shows alone.
     PopupHidden,

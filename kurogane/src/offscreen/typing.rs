@@ -96,6 +96,17 @@ impl KeyInput {
         }
     }
 
+    /// Returns whether the key is a modifier, which macOS reports as a flags
+    /// change instead of a key event.
+    #[cfg(target_os = "macos")]
+    fn is_modifier(&self) -> bool {
+        self.modifier_flag() != 0
+            || matches!(
+                self.key,
+                LogicalKey::AltGraph | LogicalKey::CapsLock | LogicalKey::Fn | LogicalKey::FnLock
+            )
+    }
+
     /// Returns the key's event of `kind`.
     fn event(&self, kind: KeyEventType, modifiers: u32) -> KeyEvent {
         let virtual_key = self.virtual_key();
@@ -106,9 +117,13 @@ impl KeyInput {
             _ => None,
         };
         // macOS builds an NSEvent of the characters. A named key types its
-        // function key's character; one of no characters is a modifier
+        // function key's character; one of no characters is a modifier. Another
+        // key without one takes a placeholder so CEF keeps a key event rather
+        // than FlagsChanged
         #[cfg(target_os = "macos")]
-        let key_unit = key_unit.or_else(|| crate::keyboard::mac_character(virtual_key));
+        let key_unit = key_unit
+            .or_else(|| crate::keyboard::mac_character(virtual_key))
+            .or_else(|| (!self.is_modifier()).then_some(REPLACEMENT_CHARACTER));
         let character = text_unit.or(key_unit).unwrap_or(0);
         KeyEvent {
             type_: kind,
@@ -141,9 +156,9 @@ impl KeyInput {
 
     /// Returns the key's Windows virtual key. A keypad character has its
     /// place's, any other letter or digit its own and a named key its name's.
-    /// Another character and a dead key have their place's in the calling
-    /// thread's keyboard layout on Windows and in the US layout elsewhere. CEF
-    /// reads the key through that Windows layout.
+    /// Another character and a dead key have their place's in the thread's
+    /// keyboard layout on Windows and in the US layout elsewhere. CEF reads
+    /// the key through that Windows layout.
     fn virtual_key(&self) -> u32 {
         let from_key = match &self.key {
             LogicalKey::Character(_) if self.on_keypad() => None,
@@ -157,8 +172,8 @@ impl KeyInput {
         from_key.or_else(|| self.code.us_virtual_key()).unwrap_or(0)
     }
 
-    /// Returns the virtual key of the key's place in the calling thread's
-    /// keyboard layout or `None` for a place the layout lacks.
+    /// Returns the virtual key of the key's place in the thread's keyboard
+    /// layout or `None` for a place the layout lacks.
     #[cfg(windows)]
     fn layout_virtual_key(&self) -> Option<u32> {
         use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
@@ -251,6 +266,10 @@ pub(crate) const NO_RANGE: Range = Range {
     to: u32::MAX,
 };
 
+/// Character a macOS key without one carries so CEF keeps its key event.
+#[cfg(target_os = "macos")]
+const REPLACEMENT_CHARACTER: u16 = 0xfffd;
+
 /// Returns the UTF-16 offset of the character boundary at or before byte
 /// offset `byte` into `text`.
 fn utf16_offset(text: &str, byte: usize) -> u32 {
@@ -307,8 +326,11 @@ mod tests {
             input(PhysicalCode::ArrowLeft, "ArrowLeft").virtual_key(),
             0x25
         );
-        // Any other character takes its place's US virtual key
+        // Any other character takes its place's US virtual key on systems
+        // without Windows' thread layout
+        #[cfg(not(windows))]
         assert_eq!(input(PhysicalCode::Digit2, "é").virtual_key(), 0x32);
+        #[cfg(not(windows))]
         assert_eq!(input(PhysicalCode::Equal, "=").virtual_key(), 0xbb);
         // The keypad's digits and named keys
         assert_eq!(input(PhysicalCode::Numpad1, "1").virtual_key(), 0x61);
@@ -385,6 +407,21 @@ mod tests {
         let a = input(PhysicalCode::KeyA, "a");
         assert_eq!(a.press(0).down.modifiers, 0);
         assert_eq!(a.release(flag::SHIFT_DOWN).modifiers, flag::SHIFT_DOWN);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_mac_key_without_a_character_keeps_a_placeholder() {
+        let emoji = input(PhysicalCode::Unidentified, "\u{1f600}")
+            .text("\u{1f600}")
+            .press(0);
+        assert_eq!(emoji.down.character, 0xfffd);
+        assert_eq!(emoji.down.unmodified_character, 0xfffd);
+        let menu = input(PhysicalCode::ContextMenu, "ContextMenu").press(0);
+        assert_eq!(menu.down.character, 0xfffd);
+        let shift = input(PhysicalCode::ShiftLeft, "Shift").press(0);
+        assert_eq!(shift.down.character, 0);
+        assert_eq!(shift.down.unmodified_character, 0);
     }
 
     #[test]

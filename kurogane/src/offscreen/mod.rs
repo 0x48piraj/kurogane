@@ -30,9 +30,10 @@ pub use ring::{GpuAdapter, GpuChoice, GpuFrame, GpuFrames, GpuFramesError, GpuFr
 pub use sink::FrameSink;
 pub use typing::KeyInput;
 
+use std::collections::VecDeque;
 use std::fmt;
 use std::os::raw::c_int;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Instant;
 
 use tanso::*;
@@ -47,7 +48,7 @@ use events::{EventQueue, Wake};
 use input::{DoubleClick, Pointer, PointerEvent};
 use paint::{Painter, PainterKey};
 use sink::Sink;
-use typing::{NO_RANGE, Press};
+use typing::NO_RANGE;
 use view::View;
 
 /// Frames a second Chromium's capturer takes at most.
@@ -137,9 +138,12 @@ impl OffscreenOptions {
     }
 
     /// Runs `f` whenever an event waits in [`OffscreenBrowser::events`].
+    /// With a frame ring, publishing a frame also runs `f`; some events and
+    /// frame paths run it without queuing an event or publishing a slot.
     ///
-    /// `f` may run on any thread. It wakes the host's loop for one and returns
-    /// at once.
+    /// `f` may run on any thread, also inside a call the host makes on the
+    /// browser. It wakes the host's loop and returns at once. It may call the
+    /// browser.
     pub fn wake<F>(mut self, f: F) -> Self
     where
         F: Fn() + Send + Sync + 'static,
@@ -185,6 +189,9 @@ impl fmt::Debug for OffscreenOptions {
 pub(crate) struct Shared {
     view: Mutex<View>,
     pointer: Mutex<Pointer>,
+    /// Calls waiting for CEF's UI thread oldest first. Held while a method
+    /// changes state so its calls queue in the order of the changes.
+    calls: Mutex<VecDeque<HostCall>>,
     pacing: Pacing,
     events: EventQueue,
     /// Bounds of the focused field of the main frame while it has one.
@@ -318,8 +325,14 @@ impl OffscreenBrowser {
     pub fn gpu_frames(&self) -> GpuFrames {
         let ring = self.shared.ring.as_ref();
         let (ring, adapter) = ring.expect("this offscreen browser was opened without gpu_frames");
-        let (app, browser, key) = (self.browser.app.clone(), self.browser.id, self.key);
-        let refresh = Arc::new(move || post(&app, browser, key, HostCall::Repaint));
+        let browser = BrowserHandle {
+            id: self.browser.id,
+            app: self.browser.app.clone(),
+        };
+        let (key, shared) = (self.key, Arc::clone(&self.shared));
+        let refresh = Arc::new(move || {
+            Order::take(&browser, key, &shared).call(HostCall::Repaint);
+        });
         GpuFrames::new(Arc::clone(ring), *adapter, refresh)
     }
 
@@ -327,12 +340,13 @@ impl OffscreenBrowser {
     /// and keeps its layout. A side longer than 16,000 pixels is cut to that;
     /// the frames' own size shows the cut.
     pub fn set_size(&self, width: u32, height: u32) {
+        let mut order = self.order();
         let (before, after) = self.shared.change(|view| view.set_surface(width, height));
         if after.dip_size() != before.dip_size() {
-            self.call(HostCall::Resized);
+            order.call(HostCall::Resized);
         }
         if after.shown() != before.shown() {
-            self.call(HostCall::Hidden(!after.shown()));
+            order.call(HostCall::Hidden(!after.shown()));
         }
     }
 
@@ -348,28 +362,32 @@ impl OffscreenBrowser {
             view::SCALES.contains(&scale),
             "the scale is a number from 0.01 to 16, not {scale}"
         );
+        let mut order = self.order();
         let (before, after) = self.shared.change(|view| view.set_scale(scale));
         if after != before {
-            self.call(HostCall::ScreenChanged);
+            order.call(HostCall::ScreenChanged);
         }
     }
 
     /// Sets the surface's top-left corner on the screen in pixels. Menus,
-    /// dialogs and drags place themselves from it. The page reads it as
-    /// `screenX` and `screenY`. The screen's origin by default.
+    /// dialogs and drags place themselves from it. The page reads the view's
+    /// screen rect as `screenX` and `screenY`. On macOS the screen point is
+    /// top-left DIPs without the Cocoa flip. The screen's origin by default.
     pub fn set_screen_origin(&self, x: i32, y: i32) {
+        let mut order = self.order();
         let (before, after) = self.shared.change(|view| view.set_origin(x, y));
         if after != before {
-            self.call(HostCall::ScreenChanged);
+            order.call(HostCall::ScreenChanged);
         }
     }
 
     /// Shows or hides the browser. A hidden browser paints nothing and its
     /// page sees itself hidden.
     pub fn set_visible(&self, visible: bool) {
+        let mut order = self.order();
         let (before, after) = self.shared.change(|view| view.set_visible(visible));
         if after.shown() != before.shown() {
-            self.call(HostCall::Hidden(!after.shown()));
+            order.call(HostCall::Hidden(!after.shown()));
         }
     }
 
@@ -386,35 +404,40 @@ impl OffscreenBrowser {
                 hz.is_finite() && hz > 0.0,
                 "the refresh rate is a positive finite number, not {hz}"
             );
-            self.call(HostCall::FrameRate(frame_rate(hz)));
+            let mut order = self.order();
+            order.call(HostCall::FrameRate(frame_rate(hz)));
         }
     }
 
     /// Asks for a frame under [`Pacing::Host`]. Does nothing under
     /// [`Pacing::Display`] or while the browser shows nothing.
     pub fn begin_frame(&self) {
+        let mut order = self.order();
         if self.shared.pacing == Pacing::Host && self.shared.view().shown() {
-            self.call(HostCall::BeginFrame);
+            order.call(HostCall::BeginFrame);
         }
     }
 
     /// Asks for a whole new frame for a host that lost its copy.
     pub fn repaint(&self) {
-        self.call(HostCall::Repaint);
+        let mut order = self.order();
+        order.call(HostCall::Repaint);
     }
 
     /// Asks the browser to close. The page's unload handlers may cancel.
     /// [`OffscreenEvent::Closed`] tells that it closed.
     pub fn close(&self) {
-        self.call(HostCall::Close { force: false });
+        let mut order = self.order();
+        order.call(HostCall::Close { force: false });
     }
 
     /// Moves the pointer to `(x, y)` in surface pixels.
     pub fn pointer_move(&self, x: f64, y: f64) {
+        let mut order = self.order();
         let event = self
             .shared
             .pointer(|pointer, scale| pointer.moved(x, y, scale));
-        self.call(HostCall::PointerMove {
+        order.call(HostCall::PointerMove {
             event,
             leave: false,
         });
@@ -424,11 +447,12 @@ impl OffscreenBrowser {
     /// place count as a double or triple click by the OS's double-click time
     /// and distance.
     pub fn pointer_down(&self, x: f64, y: f64, button: PointerButton) {
+        let mut order = self.order();
         let at = Instant::now();
         let (event, count) = self
             .shared
             .pointer(|pointer, scale| pointer.pressed(x, y, button, scale, at));
-        self.call(HostCall::PointerButton {
+        order.call(HostCall::PointerButton {
             event,
             button,
             up: false,
@@ -438,10 +462,11 @@ impl OffscreenBrowser {
 
     /// Releases `button` at `(x, y)` in surface pixels.
     pub fn pointer_up(&self, x: f64, y: f64, button: PointerButton) {
+        let mut order = self.order();
         let (event, count) = self
             .shared
             .pointer(|pointer, scale| pointer.released(x, y, button, scale));
-        self.call(HostCall::PointerButton {
+        order.call(HostCall::PointerButton {
             event,
             button,
             up: true,
@@ -451,15 +476,17 @@ impl OffscreenBrowser {
 
     /// Tells the page the pointer left the surface.
     pub fn pointer_leave(&self) {
+        let mut order = self.order();
         let event = self.shared.pointer(|pointer, scale| pointer.event(scale));
-        self.call(HostCall::PointerMove { event, leave: true });
+        order.call(HostCall::PointerMove { event, leave: true });
     }
 
     /// Lets go of the held buttons without a click for a host that lost the
     /// pointer during a press. A drag the page started ends without a drop.
     pub fn pointer_cancel(&self) {
+        let mut order = self.order();
         self.shared.pointer(|pointer, _| pointer.cancel());
-        self.call(HostCall::PointerCancel);
+        order.call(HostCall::PointerCancel);
     }
 
     /// Turns the wheel by `delta` at the pointer's last position. A turn past
@@ -474,23 +501,26 @@ impl OffscreenBrowser {
             delta.is_finite(),
             "a wheel delta is a finite number, not {delta:?}"
         );
+        let mut order = self.order();
         let turn = self
             .shared
             .pointer(|pointer, scale| pointer.wheel(delta, scale));
         if let Some((event, (x, y))) = turn {
-            self.call(HostCall::Wheel { event, x, y });
+            order.call(HostCall::Wheel { event, x, y });
         }
     }
 
     /// Gives the browser the keyboard focus or takes it away. The page sees
     /// its focus and blur events and shows a caret only while focused.
     pub fn set_focused(&self, focused: bool) {
-        self.call(HostCall::Focus(focused));
+        let mut order = self.order();
+        order.call(HostCall::Focus(focused));
     }
 
     /// Sets the modifier keys held and the locks on. Every later pointer and
     /// wheel event carries them.
     pub fn set_modifiers(&self, modifiers: Modifiers) {
+        let _order = self.order();
         self.shared
             .pointer(|pointer, _| pointer.set_modifiers(modifiers));
     }
@@ -498,17 +528,27 @@ impl OffscreenBrowser {
     /// Presses `key` with the modifiers of [`set_modifiers`](Self::set_modifiers).
     /// A modifier key holds its own flag whatever they say. Its text types
     /// after it. One UTF-16 unit goes as the key's character; longer text
-    /// commits whole.
+    /// commits whole. Windows reads the key through the UI thread's keyboard
+    /// layout.
     pub fn key_down(&self, key: &KeyInput) {
+        let mut order = self.order();
         let modifiers = self.shared.pointer(|pointer, _| pointer.modifiers());
-        self.call(HostCall::Press(key.press(modifiers)));
+        order.call(HostCall::Press {
+            key: key.clone(),
+            modifiers,
+        });
     }
 
     /// Releases `key` with the modifiers of [`set_modifiers`](Self::set_modifiers).
-    /// A modifier key's own flag is gone whatever they say.
+    /// A modifier key's own flag is gone whatever they say. Windows reads the
+    /// key through the UI thread's keyboard layout.
     pub fn key_up(&self, key: &KeyInput) {
+        let mut order = self.order();
         let modifiers = self.shared.pointer(|pointer, _| pointer.modifiers());
-        self.call(HostCall::Key(key.release(modifiers)));
+        order.call(HostCall::Release {
+            key: key.clone(),
+            modifiers,
+        });
     }
 
     /// Shows `text` underlined in the focused field as the IME composes it.
@@ -516,34 +556,38 @@ impl OffscreenBrowser {
     /// end for `None`). An empty text ends the composition.
     pub fn ime_preedit(&self, text: &str, cursor: Option<(usize, usize)>) {
         if text.is_empty() {
-            self.call(HostCall::ImeCancel);
-            self.end_ime();
-        } else {
-            self.shared.set_ime_ended(false);
-            self.call(HostCall::ImePreedit {
-                selection: typing::preedit_selection(text, cursor),
-                text: text.to_owned(),
-            });
+            return self.end_ime(HostCall::ImeCancel);
         }
+        let mut order = self.order();
+        self.shared.set_ime_ended(false);
+        order.call(HostCall::ImePreedit {
+            selection: typing::preedit_selection(text, cursor),
+            text: text.to_owned(),
+        });
     }
 
     /// Types `text` into the focused field in the composition's place when
     /// there is one.
     pub fn ime_commit(&self, text: &str) {
-        self.call(HostCall::ImeCommit(text.to_owned()));
-        self.end_ime();
+        self.end_ime(HostCall::ImeCommit(text.to_owned()));
     }
 
     /// Ends the composition without typing it.
     pub fn ime_cancel(&self) {
-        self.call(HostCall::ImeCancel);
-        self.end_ime();
+        self.end_ime(HostCall::ImeCancel);
     }
 
-    /// Tells the host the focused field's area again after a composition.
-    fn end_ime(&self) {
-        self.shared.set_ime_ended(true);
-        if let Some(area) = self.shared.ime_field() {
+    /// Ends the composition with `call` and tells the host the focused field's
+    /// area again.
+    fn end_ime(&self, call: HostCall) {
+        let field = {
+            let mut order = self.order();
+            order.call(call);
+            self.shared.set_ime_ended(true);
+            self.shared.ime_field()
+        };
+        // The host's wake may call the browser again
+        if let Some(area) = field {
             self.shared.events.push(OffscreenEvent::ImeArea(area));
         }
     }
@@ -553,30 +597,68 @@ impl OffscreenBrowser {
         self.shared.events.drain()
     }
 
-    /// Makes `call` on CEF's UI thread.
-    fn call(&self, call: HostCall) {
-        post(&self.browser.app, self.browser.id, self.key, call);
+    /// Takes the browser's order for one method.
+    fn order(&self) -> Order<'_> {
+        Order::take(&self.browser, self.key, &self.shared)
     }
 }
 
-/// Makes `call` on CEF's UI thread. Posted there from the UI thread too; a
-/// call inside a frame callback must not re-enter CEF's paint.
-fn post(app: &AppHandle, browser: BrowserId, key: PainterKey, call: HostCall) {
-    if app.cef_is_down() {
-        return;
+/// Turn of one method that changes the browser's state and makes the calls it
+/// raises. No code of the application runs under it. The queue unlocks before
+/// the posts drop, since posting may run the application's scheduler.
+struct Order<'a> {
+    calls: MutexGuard<'a, VecDeque<HostCall>>,
+    posts: Posts<'a>,
+}
+
+impl<'a> Order<'a> {
+    fn take(browser: &'a BrowserHandle, key: PainterKey, shared: &'a Arc<Shared>) -> Self {
+        Self {
+            calls: shared.calls.lock().unwrap_or_else(PoisonError::into_inner),
+            posts: Posts {
+                browser,
+                key,
+                shared,
+                count: 0,
+            },
+        }
     }
-    let mut task = HostTask::new(app.clone(), browser, key, call);
-    if !crate::pump::post_ui(&mut task) {
-        debug!(
-            "CEF refused a call for offscreen browser {}",
-            browser.as_u32()
-        );
+
+    /// Makes `call` on CEF's UI thread after the calls before it.
+    fn call(&mut self, call: HostCall) {
+        self.calls.push_back(call);
+        self.posts.count += 1;
+    }
+}
+
+/// Posts a task for each of `count` queued calls on drop. Posted from the UI
+/// thread too; a call inside a frame callback must not re-enter CEF's paint.
+struct Posts<'a> {
+    browser: &'a BrowserHandle,
+    key: PainterKey,
+    shared: &'a Arc<Shared>,
+    count: usize,
+}
+
+impl Drop for Posts<'_> {
+    fn drop(&mut self) {
+        let BrowserHandle { app, id } = self.browser;
+        for _ in 0..self.count {
+            if app.cef_is_down() {
+                return;
+            }
+            let mut task = HostTask::new(app.clone(), *id, self.key, Arc::clone(self.shared));
+            if !crate::pump::post_ui(&mut task) {
+                debug!("CEF refused a call for offscreen browser {}", id.as_u32());
+            }
+        }
     }
 }
 
 impl Drop for OffscreenBrowser {
     fn drop(&mut self) {
-        self.call(HostCall::Close { force: true });
+        let mut order = self.order();
+        order.call(HostCall::Close { force: true });
     }
 }
 
@@ -618,8 +700,14 @@ enum HostCall {
         y: c_int,
     },
     Focus(bool),
-    Press(Press),
-    Key(KeyEvent),
+    Press {
+        key: KeyInput,
+        modifiers: u32,
+    },
+    Release {
+        key: KeyInput,
+        modifiers: u32,
+    },
     ImePreedit {
         text: String,
         selection: Range,
@@ -628,13 +716,13 @@ enum HostCall {
     ImeCancel,
 }
 
-// Runs a call on the host of an offscreen browser still open
+// Runs the oldest waiting call on the host of an offscreen browser still open
 wrap_task! {
     struct HostTask {
         app: AppHandle,
         browser: BrowserId,
         key: PainterKey,
-        call: HostCall,
+        shared: Arc<Shared>,
     }
 
     impl Task {
@@ -645,9 +733,20 @@ wrap_task! {
 }
 
 impl HostTask {
-    /// Makes the call on the browser's host while CEF is up and the browser
-    /// is open.
+    /// Makes the oldest waiting call on the browser's host while CEF is up and
+    /// the browser is open.
     fn run(&self) {
+        let call = {
+            let mut calls = self
+                .shared
+                .calls
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            calls.pop_front()
+        };
+        let Some(call) = call else {
+            return;
+        };
         if self.app.cef_is_down() {
             return;
         }
@@ -660,7 +759,7 @@ impl HostTask {
         let Some(host) = browser.and_then(|browser| browser.host()) else {
             return;
         };
-        match &self.call {
+        match &call {
             HostCall::Resized => host.was_resized(),
             HostCall::ScreenChanged => host.notify_screen_info_changed(),
             HostCall::Hidden(hidden) => {
@@ -680,6 +779,11 @@ impl HostTask {
             HostCall::PointerMove { event, leave } => {
                 let event = mouse_event(*event);
                 if !drag::moved(self.key, &host, &event, *leave) {
+                    let event = if *leave {
+                        event
+                    } else {
+                        paint::over_popup(self.key, event)
+                    };
                     host.send_mouse_move_event(&event, (*leave).into());
                 }
             }
@@ -691,6 +795,7 @@ impl HostTask {
             } => {
                 let event = mouse_event(*event);
                 if !(*up && drag::released(self.key, &host, &event)) {
+                    let event = paint::over_popup(self.key, event);
                     host.send_mouse_click_event(&event, button.cef(), (*up).into(), *count);
                 }
             }
@@ -699,10 +804,12 @@ impl HostTask {
                 host.send_capture_lost_event();
             }
             HostCall::Wheel { event, x, y } => {
-                host.send_mouse_wheel_event(&mouse_event(*event), *x, *y);
+                let event = paint::over_popup(self.key, mouse_event(*event));
+                host.send_mouse_wheel_event(&event, *x, *y);
             }
             HostCall::Focus(focused) => host.set_focus((*focused).into()),
-            HostCall::Press(press) => {
+            HostCall::Press { key, modifiers } => {
+                let press = key.press(*modifiers);
                 // An OS's drag loop takes Escape from a windowed browser's drag
                 let took = press.ends_drag && drag::cancel(self.key, &host);
                 if !took {
@@ -715,7 +822,7 @@ impl HostTask {
                     }
                 }
             }
-            HostCall::Key(event) => host.send_key_event(event),
+            HostCall::Release { key, modifiers } => host.send_key_event(&key.release(*modifiers)),
             HostCall::ImePreedit { text, selection } => {
                 let underline = typing::preedit_underline(text);
                 let text = CefString::from(text.as_str());
@@ -802,6 +909,7 @@ pub(crate) fn create(
     let shared = Arc::new(Shared {
         view: Mutex::new(view),
         pointer: Mutex::new(Pointer::new(DoubleClick::of_os())),
+        calls: Mutex::default(),
         pacing,
         events: EventQueue::new(wake),
         ime_field: Mutex::new(None),
@@ -871,7 +979,7 @@ pub(crate) fn create(
         key,
     };
     if !view.shown() {
-        offscreen.call(HostCall::Hidden(true));
+        offscreen.order().call(HostCall::Hidden(true));
     }
     Ok(offscreen)
 }

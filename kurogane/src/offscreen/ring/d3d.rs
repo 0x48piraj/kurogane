@@ -223,6 +223,7 @@ pub(in crate::offscreen) struct Device {
     queue: ID3D12CommandQueue,
     allocator: ID3D12CommandAllocator,
     list: ID3D12GraphicsCommandList,
+    commands: ID3D12CommandList,
     fence: ID3D12Fence,
     done: OwnedHandle,
     fence_value: Cell<u64>,
@@ -297,6 +298,8 @@ impl Device {
                 .CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_COPY, &allocator, None)
                 .map_err(|e| failure("no command list", e))?;
             list.Close().map_err(|e| failure("no command list", e))?;
+            let commands: ID3D12CommandList =
+                list.cast().map_err(|e| failure("no command list", e))?;
             let fence: ID3D12Fence = d3d12
                 .CreateFence(0, D3D12_FENCE_FLAG_NONE)
                 .map_err(|e| failure("no fence", e))?;
@@ -309,6 +312,7 @@ impl Device {
                 queue,
                 allocator,
                 list,
+                commands,
                 fence,
                 done: OwnedHandle::from_raw_handle(done.0),
                 fence_value: Cell::new(0),
@@ -654,8 +658,8 @@ impl FrameDevice for Device {
                 self.record(copy);
             }
             self.list.Close().map_err(|e| failure("no list close", e))?;
-            let list: ID3D12CommandList = self.list.cast().map_err(|e| failure("no list", e))?;
-            self.queue.ExecuteCommandLists(&[Some(list)]);
+            self.queue
+                .ExecuteCommandLists(&[Some(self.commands.clone())]);
         }
         self.finish(value, copies)
     }

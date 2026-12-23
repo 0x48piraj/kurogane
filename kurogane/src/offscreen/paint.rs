@@ -103,6 +103,52 @@ fn with_painter<R>(key: PainterKey, f: impl FnOnce(&mut Painter) -> R) -> Option
     Some(result)
 }
 
+/// Returns `event` where CEF looks for it. CEF finds a popup under the pointer
+/// by the popup's own place; the frames may show it moved into the view.
+pub(super) fn over_popup(key: PainterKey, event: MouseEvent) -> MouseEvent {
+    let moved = with_painter(key, |painter| painter.moved).flatten();
+    match moved {
+        Some(moved) => moved.carry(event),
+        None => event,
+    }
+}
+
+/// Popup drawn away from its own place. Both are in view DIPs.
+#[derive(Clone, Copy)]
+struct MovedPopup {
+    drawn: (c_int, c_int),
+    size: (c_int, c_int),
+    own: (c_int, c_int),
+}
+
+impl MovedPopup {
+    /// Popup CEF places at `own` and the frames show at `drawn` or `None` when
+    /// it has not moved.
+    fn new(own: &Rect, drawn: &Rect) -> Option<Self> {
+        ((own.x, own.y) != (drawn.x, drawn.y)).then_some(Self {
+            drawn: (drawn.x, drawn.y),
+            size: (drawn.width, drawn.height),
+            own: (own.x, own.y),
+        })
+    }
+
+    /// Returns `event` on the popup's own place when it lies on the drawn one.
+    fn carry(self, event: MouseEvent) -> MouseEvent {
+        let (x, y) = (
+            event.x.saturating_sub(self.drawn.0),
+            event.y.saturating_sub(self.drawn.1),
+        );
+        if !(0..self.size.0).contains(&x) || !(0..self.size.1).contains(&y) {
+            return event;
+        }
+        MouseEvent {
+            x: self.own.0.saturating_add(x),
+            y: self.own.1.saturating_add(y),
+            ..event
+        }
+    }
+}
+
 /// Frames of one offscreen browser on their way out.
 pub(crate) struct Painter {
     /// Where frames go or `None` once a callback panicked or the ring stopped.
@@ -114,6 +160,8 @@ pub(crate) struct Painter {
     popup: Popup,
     /// Popup's place over the view in pixels for the layers.
     place: PixelRect,
+    /// Popup the frames show away from its own place.
+    moved: Option<MovedPopup>,
     /// Whether a software frame has come to a browser that takes textures
     /// alone.
     software_dropped: bool,
@@ -127,6 +175,7 @@ impl Painter {
             damage: Vec::new(),
             popup: Popup::default(),
             place: PixelRect::default(),
+            moved: None,
             software_dropped: false,
         }
     }
@@ -181,12 +230,16 @@ impl Painter {
             }
             #[cfg(feature = "gpu-frames")]
             Delivery::Ring(writer) => {
-                let written =
-                    self.paint_whole(element, dirty, frame, &mut |frame| writer.pixels(&frame));
+                let mut published = false;
+                let written = self.paint_whole(element, dirty, frame, &mut |frame| {
+                    let result = writer.pixels(&frame);
+                    published = writer.take_published();
+                    result
+                });
                 // A frame of the view holds the popup the painter composes
                 let mut painted = Painted::default();
                 painted.repaints.view = writer.take_lost_frames();
-                (painted.ring(written), painted)
+                (painted.ring(written, published), painted)
             }
         };
         if goes_on {
@@ -215,9 +268,12 @@ impl Painter {
                 #[cfg(feature = "gpu-frames")]
                 if matches!(&delivery, Delivery::Ring(_)) {
                     let mut painted = Painted::default();
-                    let goes_on = painted.ring(Err(GpuFramesError::failed(
-                        "an offscreen frame came without its texture",
-                    )));
+                    let goes_on = painted.ring(
+                        Err(GpuFramesError::failed(
+                            "an offscreen frame came without its texture",
+                        )),
+                        false,
+                    );
                     return {
                         if goes_on {
                             self.delivery = Some(delivery);
@@ -249,6 +305,7 @@ impl Painter {
                     let damage = dirty.first().map(PixelRect::from_cef).unwrap_or_default();
                     writer.view_frame(&frame, damage).map(|()| false)
                 };
+                let published = writer.take_published();
                 let lost = writer.take_lost_frames();
                 // A loss takes the view and the popup's layer with it
                 let mut painted = Painted {
@@ -258,7 +315,7 @@ impl Painter {
                     },
                     ..Painted::default()
                 };
-                (painted.ring(written.map(|_| ())), painted)
+                (painted.ring(written.map(|_| ()), published), painted)
             }
             // CEF sends a browser of pixels no textures
             (Delivery::Pixels(_), Some(_)) => (true, Painted::default()),
@@ -272,6 +329,8 @@ impl Painter {
     /// Shows or hides the popup.
     fn popup_shown(&mut self, shown: bool) -> Painted {
         self.popup.shown = shown;
+        // CEF places a popup after it shows
+        self.moved = None;
         let Some(mut delivery) = self.delivery.take() else {
             return Painted::default();
         };
@@ -312,13 +371,14 @@ impl Painter {
                 #[cfg(feature = "gpu-frames")]
                 Delivery::Ring(writer) => {
                     let written = self.whole_popup_shown(shown, &mut |frame| writer.pixels(&frame));
+                    let published = writer.take_published();
                     // The ring's own popup layer for frames of textures
                     let moved = !shown && writer.place_popup(None);
                     // A frame of the view holds the popup the painter composes
                     let lost = writer.take_lost_frames();
                     painted.repaints.view =
                         moved || lost || written.as_ref().is_ok_and(|needs_view| *needs_view);
-                    painted.ring(written.map(|_| ()))
+                    painted.ring(written.map(|_| ()), published)
                 }
                 _ => true,
             };
@@ -355,11 +415,12 @@ impl Painter {
             Delivery::Ring(writer) => {
                 self.popup.place = (place.x as i32, place.y as i32);
                 let composed = self.deliver_composed(&mut |frame| writer.pixels(&frame));
+                let published = writer.take_published();
                 let moved = writer.place_popup(Some(place));
                 // A frame of the view holds the popup the painter composes
                 let lost = writer.take_lost_frames();
                 painted.repaints.view = moved || lost;
-                painted.ring(composed)
+                painted.ring(composed, published)
             }
             _ => true,
         };
@@ -638,8 +699,15 @@ wrap_render_handler! {
 
         // The rectangle is in view DIPs and may reach past the view
         fn on_popup_size(&self, browser: &mut Browser, rect: &Rect) {
-            let place = pixels_of(rect, self.shared.view().scale());
-            if let Some(painted) = with_painter(self.key, |painter| painter.popup_placed(place)) {
+            let view = self.shared.view();
+            let (width, height) = view.dip_size();
+            let drawn = popup_inside(rect, (width, height));
+            let place = pixels_of(&drawn, view.scale());
+            let painted = with_painter(self.key, |painter| {
+                painter.moved = MovedPopup::new(rect, &drawn);
+                painter.popup_placed(place)
+            });
+            if let Some(painted) = painted {
                 painted.settle(browser, &self.shared);
             }
         }
@@ -761,12 +829,13 @@ struct Painted {
 }
 
 impl Painted {
-    /// Takes how a write to the ring went. Returns whether the ring goes on.
+    /// Takes how a write to the ring went and whether it published a slot.
+    /// Returns whether the ring goes on.
     #[cfg(feature = "gpu-frames")]
-    fn ring(&mut self, written: Result<(), GpuFramesError>) -> bool {
+    fn ring(&mut self, written: Result<(), GpuFramesError>, published: bool) -> bool {
         match written {
             Ok(()) => {
-                self.ring_written = true;
+                self.ring_written = published;
                 true
             }
             Err(problem) => {
@@ -795,7 +864,21 @@ impl Painted {
     }
 }
 
-/// Returns the pixels covering `rect` of view DIPs at `scale`.
+/// Returns the popup `rect` placed inside a view of `view` DIPs as CEF's
+/// sample client places popups. A popup larger than the view starts at zero
+/// and may still reach past the view for the host to crop.
+fn popup_inside(rect: &Rect, view: (i32, i32)) -> Rect {
+    let inside =
+        |origin: c_int, size: c_int, limit: c_int| origin.min(limit.saturating_sub(size)).max(0);
+    Rect {
+        x: inside(rect.x, rect.width, view.0),
+        y: inside(rect.y, rect.height, view.1),
+        ..*rect
+    }
+}
+
+/// Returns the pixels of `rect` of view DIPs at `scale` with its origin
+/// floored and its size ceiled, as CEF sizes a popup frame.
 fn pixels_of(rect: &Rect, scale: f64) -> PixelRect {
     let scaled = |dips: c_int, round: fn(f64) -> f64| round(f64::from(dips) * scale) as c_int;
     PixelRect::from_cef(&Rect {
@@ -858,6 +941,98 @@ mod tests {
     }
 
     #[test]
+    fn a_popup_rect_floors_its_origin_and_ceils_its_size() {
+        // A popup at (20, 231) of 160x108 DIPs at 1.5; CEF sizes its frame as
+        // 240x162 pixels
+        let rect = Rect {
+            x: 20,
+            y: 231,
+            width: 160,
+            height: 108,
+        };
+        assert_eq!(
+            pixels_of(&rect, 1.5),
+            PixelRect {
+                x: 30,
+                y: 346,
+                width: 240,
+                height: 162,
+            }
+        );
+    }
+
+    #[test]
+    fn a_popup_outside_the_view_moves_back_inside() {
+        let rect = |x, y, width, height| Rect {
+            x,
+            y,
+            width,
+            height,
+        };
+        assert_eq!(
+            pixels_of(&popup_inside(&rect(-10, -20, 160, 108), (600, 400)), 1.0),
+            PixelRect {
+                x: 0,
+                y: 0,
+                width: 160,
+                height: 108,
+            }
+        );
+        assert_eq!(
+            pixels_of(&popup_inside(&rect(500, 350, 160, 108), (600, 400)), 1.0),
+            PixelRect {
+                x: 440,
+                y: 292,
+                width: 160,
+                height: 108,
+            }
+        );
+        // A popup larger than the view starts at zero and reaches past it
+        assert_eq!(
+            pixels_of(&popup_inside(&rect(100, 100, 700, 500), (600, 400)), 1.0),
+            PixelRect {
+                x: 0,
+                y: 0,
+                width: 700,
+                height: 500,
+            }
+        );
+        // The origin and size scale after the popup moves
+        assert_eq!(
+            pixels_of(&popup_inside(&rect(500, 350, 160, 108), (600, 400)), 1.5),
+            PixelRect {
+                x: 660,
+                y: 438,
+                width: 240,
+                height: 162,
+            }
+        );
+    }
+
+    #[test]
+    fn the_pointer_over_a_moved_popup_goes_to_its_own_place() {
+        let own = Rect {
+            x: 500,
+            y: -20,
+            width: 160,
+            height: 108,
+        };
+        let drawn = popup_inside(&own, (600, 400));
+        let moved = MovedPopup::new(&own, &drawn).expect("a moved popup");
+        let carried = |x, y| {
+            let event = moved.carry(MouseEvent { x, y, modifiers: 7 });
+            assert_eq!(event.modifiers, 7);
+            (event.x, event.y)
+        };
+        // Drawn at 440,0
+        assert_eq!(carried(440, 0), (500, -20));
+        assert_eq!(carried(599, 107), (659, 87));
+        assert_eq!(carried(439, 0), (439, 0));
+        assert_eq!(carried(440, 108), (440, 108));
+        assert!(MovedPopup::new(&drawn, &drawn).is_none());
+    }
+
+    #[test]
     fn a_popup_is_drawn_at_its_place_and_cut_at_the_edge() {
         let view = frame(4, 3, 0);
         let popup = frame(2, 2, 9);
@@ -885,5 +1060,22 @@ mod tests {
         let mut composed = Painter::new(Delivery::Pixels(PixelSink::Whole(Box::new(|_| {}))));
         let _ = composed.popup_shown(true);
         assert!(!composed.popup_placed(PixelRect::default()).repaints.popup);
+    }
+
+    #[cfg(feature = "gpu-frames")]
+    #[test]
+    fn only_a_published_frame_wakes_the_host() {
+        let mut dropped = Painted::default();
+        assert!(dropped.ring(Ok(()), false));
+        assert!(!dropped.ring_written);
+
+        let mut published = Painted::default();
+        assert!(published.ring(Ok(()), true));
+        assert!(published.ring_written);
+
+        let mut failed = Painted::default();
+        assert!(!failed.ring(Err(GpuFramesError::failed("stopped")), true));
+        assert!(failed.ring_failed.is_some());
+        assert!(!failed.ring_written);
     }
 }

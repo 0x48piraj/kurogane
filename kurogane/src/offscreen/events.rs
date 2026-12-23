@@ -18,6 +18,9 @@ use super::frame::PixelRect;
 
 /// What an offscreen browser tells its host through
 /// [`OffscreenBrowser::events`](crate::OffscreenBrowser::events).
+///
+/// A newer cursor, tooltip, input purpose or IME area replaces an unread event
+/// of its kind; other events are kept in order without merging.
 #[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
 pub enum OffscreenEvent {

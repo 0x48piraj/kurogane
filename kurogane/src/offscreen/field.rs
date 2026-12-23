@@ -150,6 +150,22 @@ pub(crate) fn forget(key: PainterKey) {
     OWNERS.with_borrow_mut(|owners| owners.remove(&key));
 }
 
+/// Clears the focused field of `offscreen` when its owning `frame` has gone.
+pub(crate) fn frame_gone(offscreen: &OffscreenClient, frame: &Frame) {
+    let id = CefString::from(&frame.identifier()).to_string();
+    let owned = OWNERS.with_borrow_mut(|owners| {
+        let ours = owners.get(&offscreen.key).is_some_and(|owner| owner == &id);
+        if ours {
+            owners.remove(&offscreen.key);
+        }
+        ours
+    });
+    if owned {
+        offscreen.shared.set_ime_field(None);
+        offscreen.push(OffscreenEvent::InputPurpose(InputPurpose::None));
+    }
+}
+
 /// Returns whether `message` is a focused-field report.
 pub(crate) fn is_report(message: &ProcessMessage) -> bool {
     CefString::from(&message.name()).to_string() == FOCUSED_FIELD

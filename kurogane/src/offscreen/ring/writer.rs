@@ -224,6 +224,8 @@ pub(in crate::offscreen) struct Writer<D: FrameDevice> {
     /// Popup's place while it shows.
     place: Option<PixelRect>,
     staged: Option<Staged<D>>,
+    /// Whether the last frame call published a slot for the host.
+    published: bool,
     /// Whether frames went with a lost device that the page may never repeat.
     lost_frames: bool,
 }
@@ -241,6 +243,7 @@ impl<D: FrameDevice> Writer<D> {
             layer: None,
             place: None,
             staged: None,
+            published: false,
             lost_frames: false,
         }
     }
@@ -284,6 +287,11 @@ impl<D: FrameDevice> Writer<D> {
     /// The ring has no other way to get them.
     pub(in crate::offscreen) fn take_lost_frames(&mut self) -> bool {
         std::mem::take(&mut self.lost_frames)
+    }
+
+    /// Takes whether the last frame call published a slot for the host.
+    pub(in crate::offscreen) fn take_published(&mut self) -> bool {
+        std::mem::take(&mut self.published)
     }
 
     /// Notes frames of `shape`. The first of a new shape drops what the old
@@ -351,6 +359,7 @@ impl<D: FrameDevice> Writer<D> {
         incoming: Incoming,
         open: impl FnOnce(&D, &mut D::Kept) -> Result<D::Texture, GpuFramesError>,
     ) -> Result<(), GpuFramesError> {
+        self.published = false;
         let Incoming {
             shape,
             damage,
@@ -378,19 +387,20 @@ impl<D: FrameDevice> Writer<D> {
 
         let open_slot = &self.slots[index];
         let id = open_slot.id;
-        let mut copies = Vec::with_capacity(2);
-        if !is_empty(open_slot.behind) {
+        let frame_copy = if is_empty(open_slot.behind) {
+            None
+        } else {
             assert!(
                 inside(open_slot.behind, shape),
                 "a slot lags by {:?} past its {shape:?}",
                 open_slot.behind
             );
-            copies.push(CopyStep::Frame {
+            Some(CopyStep::Frame {
                 from: &source,
                 to: &open_slot.slot,
                 region: open_slot.behind,
-            });
-        }
+            })
+        };
         let over = self.place.zip(self.layer.as_ref()).map(|(place, layer)| {
             let size = PixelRect {
                 x: place.x,
@@ -401,16 +411,22 @@ impl<D: FrameDevice> Writer<D> {
             (clip(size, shape), &layer.texture)
         });
         let mut drawn = PixelRect::default();
-        if let Some((place, from)) = over.filter(|(place, _)| !is_empty(*place)) {
-            drawn = place;
-            copies.push(CopyStep::Popup {
-                from,
-                to: &open_slot.slot,
-                place,
+        let popup_copy = over
+            .filter(|(place, _)| !is_empty(*place))
+            .map(|(place, from)| {
+                drawn = place;
+                CopyStep::Popup {
+                    from,
+                    to: &open_slot.slot,
+                    place,
+                }
             });
-        }
-        let copied = self.device.run(&copies);
-        drop(copies);
+        let copied = match (frame_copy, popup_copy) {
+            (Some(frame), Some(popup)) => self.device.run(&[frame, popup]),
+            (Some(frame), None) => self.device.run(&[frame]),
+            (None, Some(popup)) => self.device.run(&[popup]),
+            (None, None) => self.device.run(&[]),
+        };
         if let Err(problem) = copied {
             self.ring.abandon(id);
             return self.recover(problem);
@@ -419,6 +435,7 @@ impl<D: FrameDevice> Writer<D> {
         // The slot differs from the page only under the popup
         self.slots[index].behind = drawn;
         self.ring.publish(id, valid);
+        self.published = true;
         Ok(())
     }
 
@@ -429,6 +446,7 @@ impl<D: FrameDevice> Writer<D> {
         shape: Shape,
         open: impl FnOnce(&D, &mut D::Kept) -> Result<D::Texture, GpuFramesError>,
     ) -> Result<(), GpuFramesError> {
+        self.published = false;
         let kept = self.keep_popup(shape, open);
         kept.or_else(|problem| self.recover(problem))
     }
@@ -461,6 +479,7 @@ impl<D: FrameDevice> Writer<D> {
     /// Places the popup at `place` or removes it for `None`. Returns whether
     /// slots hold something a fresh frame of the view must replace.
     pub(in crate::offscreen) fn place_popup(&mut self, place: Option<PixelRect>) -> bool {
+        self.published = false;
         let old = std::mem::replace(&mut self.place, place);
         if place.is_none() {
             self.layer = None;
@@ -480,6 +499,7 @@ impl<D: FrameDevice> Writer<D> {
         &mut self,
         frame: &PixelFrame<'_>,
     ) -> Result<(), GpuFramesError> {
+        self.published = false;
         let uploaded = self.upload(frame);
         uploaded.or_else(|problem| self.recover(problem))
     }
@@ -531,6 +551,7 @@ impl<D: FrameDevice> Writer<D> {
         }
         open_slot.behind = PixelRect::default();
         self.ring.publish(id, whole(shape));
+        self.published = true;
         Ok(())
     }
 }
@@ -580,6 +601,7 @@ mod tests {
     use proptest::prelude::*;
 
     use super::*;
+    use super::super::SLOTS;
 
     const SHAPE: Shape = Shape {
         width: 32,
@@ -860,6 +882,37 @@ mod tests {
         lab.counter += 1;
         lab.paint(rect(0, 0, 1, 1), 3);
         assert_eq!(lab.leased(), Some(lab.page.clone()));
+    }
+
+    #[test]
+    fn only_a_published_frame_is_reported() {
+        let mut lab = Lab::new();
+        lab.paint(whole(SHAPE), 2);
+        assert!(lab.writer.take_published());
+        assert!(!lab.writer.take_published());
+
+        let popup = Shape {
+            width: 4,
+            height: 4,
+            format: TextureFormat::Bgra8,
+        };
+        let frame = Arc::new(Mutex::new(Image::new(popup, 7)));
+        lab.writer
+            .popup(popup, |_, ()| Ok(frame))
+            .expect("a kept popup");
+        assert!(!lab.writer.take_published());
+
+        // Leases hold every slot; the next frame is dropped unpublished
+        let mut held = Vec::new();
+        held.extend(lab.ring.take());
+        for value in 3..5 {
+            lab.paint(whole(SHAPE), value);
+            assert!(lab.writer.take_published());
+            held.extend(lab.ring.take());
+        }
+        assert_eq!(held.len(), SLOTS);
+        lab.paint(whole(SHAPE), 6);
+        assert!(!lab.writer.take_published());
     }
 
     #[test]

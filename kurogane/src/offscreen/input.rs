@@ -267,7 +267,18 @@ impl Pointer {
         scale: f64,
     ) -> Option<(PointerEvent, (i32, i32))> {
         let dips = match delta {
-            WheelDelta::Lines { x, y } => (x * notch_pixels(true), y * notch_pixels(false)),
+            WheelDelta::Lines { x, y } => (
+                if x == 0.0 {
+                    0.0
+                } else {
+                    x * notch_pixels(true)
+                },
+                if y == 0.0 {
+                    0.0
+                } else {
+                    y * notch_pixels(false)
+                },
+            ),
             WheelDelta::Pixels { x, y } => (x / scale, y / scale),
         };
         let total = (self.wheel_rest.0 + dips.0, self.wheel_rest.1 + dips.1);
@@ -358,6 +369,9 @@ fn scroll_count(across: bool) -> f32 {
 /// with the pixels CEF scrolls for them.
 #[cfg(target_os = "windows")]
 fn pixel_units(pixels: f64, across: bool) -> (i32, i32) {
+    if pixels == 0.0 {
+        return (0, 0);
+    }
     let count = scroll_count(across);
     let units = units_for_pixels(pixels, count);
     (units, cef_pixels(units, count))
@@ -413,6 +427,27 @@ mod tests {
     }
 
     #[test]
+    fn positions_floor_to_whole_dips_with_extremes_kept_in_range() {
+        let mut pointer = Pointer::new(BOUNDS);
+        assert_eq!(
+            pointer.moved(f64::NAN, f64::INFINITY, 2.0),
+            PointerEvent {
+                x: 0,
+                y: i32::MAX,
+                modifiers: 0
+            }
+        );
+        assert_eq!(
+            pointer.moved(f64::NEG_INFINITY, f64::MAX, 1.0),
+            PointerEvent {
+                x: i32::MIN,
+                y: i32::MAX,
+                modifiers: 0
+            }
+        );
+    }
+
+    #[test]
     fn events_carry_the_modifiers_and_the_held_buttons() {
         let mut pointer = Pointer::new(BOUNDS);
         pointer.set_modifiers(Modifiers::SHIFT | Modifiers::CONTROL);
@@ -446,6 +481,32 @@ mod tests {
         assert_eq!(count(10.0, PointerButton::Left, 400), 1);
         assert_eq!(count(10.0, PointerButton::Left, 1000), 1);
         assert_eq!(count(10.0, PointerButton::Right, 1100), 1);
+    }
+
+    #[test]
+    fn the_double_click_box_counts_surface_pixels_at_any_scale() {
+        let mut pointer = Pointer::new(BOUNDS);
+        let start = Instant::now();
+        assert_eq!(
+            pointer
+                .pressed(10.0, 10.0, PointerButton::Left, 2.0, start)
+                .1,
+            1
+        );
+        let inside = start + Duration::from_millis(100);
+        assert_eq!(
+            pointer
+                .pressed(12.0, 12.0, PointerButton::Left, 2.0, inside)
+                .1,
+            2
+        );
+        let outside = start + Duration::from_millis(200);
+        assert_eq!(
+            pointer
+                .pressed(15.0, 10.0, PointerButton::Left, 2.0, outside)
+                .1,
+            1
+        );
     }
 
     #[test]
@@ -608,5 +669,7 @@ mod tests {
             }
         }
         assert_eq!(units_for_pixels(0.0, 2.0), 0);
+        assert_eq!(pixel_units(0.0, false), (0, 0));
+        assert_eq!(pixel_units(-0.0, true), (0, 0));
     }
 }

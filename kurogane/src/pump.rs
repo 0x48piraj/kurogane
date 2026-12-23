@@ -44,7 +44,8 @@ pub(crate) fn keep_scheduler(scheduler: PumpScheduler) {
 }
 
 /// Posts `task` to CEF's UI thread and asks for a pump to run it. Returns
-/// whether CEF took it.
+/// whether CEF took it. Both may run the application's scheduler before this
+/// returns; the caller holds no lock the scheduler could wait for.
 pub(crate) fn post_ui(task: &mut Task) -> bool {
     let posted = post_task(ThreadId::UI, task) != 0;
     if posted {

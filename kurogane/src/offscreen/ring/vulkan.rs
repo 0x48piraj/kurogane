@@ -493,7 +493,9 @@ impl Drop for Staging {
 /// CEF's dmabuf kept open between frames.
 pub(in crate::offscreen) struct Kept {
     /// Descriptor open while kept; that keeps its inode from naming another.
-    fd: OwnedFd,
+    _fd: OwnedFd,
+    /// Device and inode the descriptor had when it was kept.
+    name: (u64, u64),
     image: Rc<Image>,
 }
 
@@ -717,10 +719,25 @@ impl Device {
     }
 
     /// Records `copy` and keeps a fence it must wait on.
-    fn record(&self, copy: &CopyStep<'_, Self>, fences: &mut Vec<OwnedFd>) {
+    fn record(
+        &self,
+        copy: &CopyStep<'_, Self>,
+        fence: &mut Option<OwnedFd>,
+    ) -> Result<(), GpuFramesError> {
+        let wait = |fence: &mut Option<OwnedFd>, source: &Image| {
+            let Some(fd) = source.fence.take() else {
+                return Ok(());
+            };
+            if fence.replace(fd).is_some() {
+                return Err(GpuFramesError::unsupported(
+                    "a copy run reads two frames with fences",
+                ));
+            }
+            Ok(())
+        };
         match copy {
             CopyStep::Frame { from, to, region } => {
-                fences.extend(from.fence.take());
+                wait(fence, from)?;
                 let (x, y) = (region.x, region.y);
                 let copied = region_copy(x, y, x, y, region.width, region.height);
                 self.copy_image(from, to, copied);
@@ -731,7 +748,7 @@ impl Device {
                 width,
                 height,
             } => {
-                fences.extend(from.fence.take());
+                wait(fence, from)?;
                 self.barrier(
                     to.image,
                     vk::ImageLayout::UNDEFINED,
@@ -783,6 +800,7 @@ impl Device {
                 self.share(to, layout, false);
             }
         }
+        Ok(())
     }
 
     /// Makes `fence` the wait of the next submit.
@@ -1191,7 +1209,7 @@ impl FrameDevice for Device {
             ));
         }
         let core = &self.core;
-        let mut fences = Vec::new();
+        let mut fence = None;
         // SAFETY: the wait below ends the buffer's last use; that leaves it free
         // at each reset
         unsafe {
@@ -1203,15 +1221,14 @@ impl FrameDevice for Device {
                 .map_err(|e| failure("no command begin", e))?;
         }
         for copy in copies {
-            self.record(copy, &mut fences);
+            self.record(copy, &mut fence)?;
         }
         // SAFETY: the buffer is recording
         unsafe { core.device.end_command_buffer(core.commands) }
             .map_err(|e| failure("no command end", e))?;
 
         // Chromium writes one frame at a time; that leaves one fence to wait on
-        let waits = fences
-            .pop()
+        let waits = fence
             .map(|fence| self.wait_on(fence))
             .transpose()?
             .is_some();
@@ -1270,8 +1287,7 @@ impl OpensFrames for Device {
         }
         // A copy without the fence would read a frame Chromium is still writing
         let fence = write_fence(first.fd.as_fd())?;
-        let open = |kept: &&Kept| identity(kept.fd.as_fd()).is_ok_and(|kept| kept == name);
-        if let Some(found) = kept.iter().find(open) {
+        if let Some(found) = kept.iter().find(|kept| kept.name == name) {
             found.image.fence.set(Some(fence));
             return Ok(Rc::clone(&found.image));
         }
@@ -1285,7 +1301,8 @@ impl OpensFrames for Device {
             kept.remove(0);
         }
         kept.push(Kept {
-            fd,
+            _fd: fd,
+            name,
             image: Rc::clone(&image),
         });
         Ok(image)
