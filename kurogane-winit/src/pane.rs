@@ -8,6 +8,7 @@
 
 use std::cell::RefCell;
 use std::collections::HashMap;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use kurogane::{
@@ -66,7 +67,8 @@ fn give_up(slot: &mut Option<u64>, owner: u64) -> bool {
 /// [`set_focused`](Self::set_focused) moves them. The pane with the keys
 /// drives the window's IME and the pane under the pointer shows its cursor.
 /// The pane takes the pointer inside its place; the mouse's back and forward
-/// buttons stay the host's.
+/// buttons stay the host's. Dropping a pane gives up its key, IME and cursor
+/// ownership and resets the window's IME or cursor it held.
 pub struct Pane {
     browser: OffscreenBrowser,
     /// Place in the window's pixels.
@@ -80,7 +82,7 @@ pub struct Pane {
     /// Number among the panes made.
     id: u64,
     /// Window the pane sits in.
-    window: WindowId,
+    window: Arc<Window>,
     /// Whether the pane held its window's keys when it last looked.
     keys: bool,
     window_focused: bool,
@@ -107,7 +109,7 @@ pub struct Pane {
 impl Pane {
     /// Pane of `browser` at `rect` in `window`'s pixels. A window's first pane
     /// starts with the keys.
-    pub fn new(window: &Window, browser: OffscreenBrowser, rect: PixelRect) -> Self {
+    pub fn new(window: Arc<Window>, browser: OffscreenBrowser, rect: PixelRect) -> Self {
         let id = NEXT_PANE.fetch_add(1, Ordering::Relaxed);
         let keys = with_window(window.id(), |panes| {
             panes.count += 1;
@@ -117,6 +119,8 @@ impl Pane {
             }
             first
         });
+        let window_focused = window.has_focus();
+        let scale = window.scale_factor();
         let pane = Self {
             browser,
             rect,
@@ -124,9 +128,9 @@ impl Pane {
             hovered: false,
             held: Vec::new(),
             id,
-            window: window.id(),
+            window,
             keys,
-            window_focused: window.has_focus(),
+            window_focused,
             modifier_keys: ModifiersState::empty(),
             alt_graph: false,
             locks: Locks::default(),
@@ -138,9 +142,9 @@ impl Pane {
             ime_area: None,
             composition: Composition::default(),
         };
-        pane.browser.set_scale(window.scale_factor());
+        pane.browser.set_scale(scale);
         pane.browser.set_size(rect.width, rect.height);
-        pane.place(window);
+        pane.place();
         pane.browser.set_focused(pane.keys && pane.window_focused);
         pane
     }
@@ -155,46 +159,46 @@ impl Pane {
         self.rect
     }
 
-    /// Moves the pane to `rect` in `window`'s pixels.
-    pub fn set_rect(&mut self, window: &Window, rect: PixelRect) {
+    /// Moves the pane to `rect` in its window's pixels.
+    pub fn set_rect(&mut self, rect: PixelRect) {
         if (rect.width, rect.height) != (self.rect.width, self.rect.height) {
             self.browser.set_size(rect.width, rect.height);
         }
         self.rect = rect;
-        self.place(window);
+        self.place();
     }
 
     /// Gives the pane its window's keys or takes them away. The window's
     /// panes hold its keys one at a time; the pane that had them lets them go
     /// at its next event or answer.
-    pub fn set_focused(&mut self, window: &Window, focused: bool) {
+    pub fn set_focused(&mut self, focused: bool) {
         let id = self.id;
-        with_window(self.window, |panes| {
+        with_window(self.window.id(), |panes| {
             if focused {
                 panes.keys = Some(id);
             } else {
                 give_up(&mut panes.keys, id);
             }
         });
-        self.follow_keys(window);
+        self.follow_keys();
     }
 
     /// Brings the pane up to whether it holds its window's keys. Another pane
     /// may have taken them. A pane that lost them ends its composition and
     /// turns off an IME it turned on; one that got them drives the IME.
-    fn follow_keys(&mut self, window: &Window) {
+    fn follow_keys(&mut self) {
         let id = self.id;
-        let keys = with_window(self.window, |panes| panes.keys == Some(id));
+        let keys = with_window(self.window.id(), |panes| panes.keys == Some(id));
         if keys == self.keys {
             return;
         }
         self.keys = keys;
         if keys {
-            self.drive_ime(window);
+            self.drive_ime();
         } else {
             self.end_clearing();
-            if with_window(self.window, |panes| give_up(&mut panes.ime, id)) {
-                window.set_ime_allowed(false);
+            if with_window(self.window.id(), |panes| give_up(&mut panes.ime, id)) {
+                self.window.set_ime_allowed(false);
             }
         }
         self.browser.set_focused(self.keys && self.window_focused);
@@ -206,19 +210,19 @@ impl Pane {
         self.browser.set_visible(self.visible && !self.occluded);
     }
 
-    /// Takes `event` of `window`. Returns whether it was the pane's (the
+    /// Takes `event` of the pane's window. Returns whether it was the pane's (the
     /// pointer over it or the keys while it has them).
-    pub fn window_event(&mut self, window: &Window, event: &WindowEvent) -> bool {
-        self.follow_keys(window);
+    pub fn window_event(&mut self, event: &WindowEvent) -> bool {
+        self.follow_keys();
         if let WindowEvent::KeyboardInput { event: key, .. } = event {
             self.read_key(key);
         }
         match event {
-            WindowEvent::CursorMoved { position, .. } => self.pointer_moved(window, *position),
+            WindowEvent::CursorMoved { position, .. } => self.pointer_moved(*position),
             // A held button keeps the pointer's last place for its release
             WindowEvent::CursorLeft { .. } => {
                 if self.held.is_empty() {
-                    self.leave(window);
+                    self.leave();
                 }
                 false
             }
@@ -226,7 +230,7 @@ impl Pane {
                 let (Some(button), Some(position)) = (pointer_button(*button), self.pointer) else {
                     return false;
                 };
-                self.button(window, *state, button, position)
+                self.button(*state, button, position)
             }
             WindowEvent::MouseWheel { delta, .. } if self.hovered => {
                 let delta = wheel_delta(*delta);
@@ -286,34 +290,34 @@ impl Pane {
                 false
             }
             WindowEvent::Moved(_) => {
-                self.place(window);
+                self.place();
                 false
             }
             _ => false,
         }
     }
 
-    /// Answers the browser's events on `window` (its cursor and its focused
-    /// field's IME). Returns the others oldest first for the host. Call it
-    /// once a loop turn after the pump.
-    pub fn answer(&mut self, window: &Window, event_loop: &ActiveEventLoop) -> Vec<OffscreenEvent> {
-        self.follow_keys(window);
+    /// Answers the browser's events (its cursor and its focused field's IME)
+    /// on the pane's window. Returns the others oldest first for the host. Call
+    /// it once a loop turn after the pump.
+    pub fn answer(&mut self, event_loop: &ActiveEventLoop) -> Vec<OffscreenEvent> {
+        self.follow_keys();
         self.end_clearing();
         let mut others = Vec::new();
         for event in self.browser.events() {
             match event {
-                OffscreenEvent::Cursor(cursor) => self.set_cursor(window, event_loop, cursor),
+                OffscreenEvent::Cursor(cursor) => self.set_cursor(event_loop, cursor),
                 OffscreenEvent::InputPurpose(purpose) => {
                     self.purpose = purpose;
                     if self.keys {
-                        self.drive_ime(window);
+                        self.drive_ime();
                     }
                 }
                 OffscreenEvent::ImeArea(area) => {
                     self.ime_area = Some(area);
                     let id = self.id;
-                    if self.keys && with_window(self.window, |panes| panes.ime == Some(id)) {
-                        self.place_ime(window, area);
+                    if self.keys && with_window(self.window.id(), |panes| panes.ime == Some(id)) {
+                        self.place_ime(area);
                     }
                 }
                 event => others.push(event),
@@ -324,17 +328,17 @@ impl Pane {
 
     /// Moves the pointer to window pixel `position`. Returns whether the pane
     /// takes it.
-    fn pointer_moved(&mut self, window: &Window, position: PhysicalPosition<f64>) -> bool {
+    fn pointer_moved(&mut self, position: PhysicalPosition<f64>) -> bool {
         self.pointer = Some(position);
         if !self.contains(position) && self.held.is_empty() {
-            self.leave(window);
+            self.leave();
             return false;
         }
         let (x, y) = self.local(position);
         self.browser.pointer_move(x, y);
         if !self.hovered {
             self.hovered = true;
-            self.show_cursor(window);
+            self.show_cursor();
         }
         true
     }
@@ -343,7 +347,6 @@ impl Pane {
     /// whether the pane takes it.
     fn button(
         &mut self,
-        window: &Window,
         state: ElementState,
         button: PointerButton,
         position: PhysicalPosition<f64>,
@@ -359,7 +362,7 @@ impl Pane {
                 self.held.retain(|held| *held != button);
                 self.browser.pointer_up(x, y, button);
                 if self.held.is_empty() && !self.contains(position) {
-                    self.leave(window);
+                    self.leave();
                 }
                 true
             }
@@ -414,22 +417,22 @@ impl Pane {
 
     /// Ends the pointer's stay over the pane. The window's cursor goes back
     /// to its default unless another pane took it meanwhile.
-    fn leave(&mut self, window: &Window) {
+    fn leave(&mut self) {
         if self.hovered {
             self.hovered = false;
             self.browser.pointer_leave();
             let id = self.id;
-            if with_window(self.window, |panes| give_up(&mut panes.cursor, id)) {
-                window.set_cursor_visible(true);
-                window.set_cursor(CursorIcon::Default);
+            if with_window(self.window.id(), |panes| give_up(&mut panes.cursor, id)) {
+                self.window.set_cursor_visible(true);
+                self.window.set_cursor(CursorIcon::Default);
             }
         }
     }
 
     /// Takes the page's `cursor` to show while the pointer is over the pane.
-    fn set_cursor(&mut self, window: &Window, event_loop: &ActiveEventLoop, cursor: MouseCursor) {
+    fn set_cursor(&mut self, event_loop: &ActiveEventLoop, cursor: MouseCursor) {
         if let MouseCursor::Custom(image) = &cursor {
-            let scale = window.scale_factor();
+            let scale = self.window.scale_factor();
             let kept = self
                 .custom
                 .as_ref()
@@ -446,14 +449,15 @@ impl Pane {
         }
         self.cursor = cursor;
         if self.hovered {
-            self.show_cursor(window);
+            self.show_cursor();
         }
     }
 
-    /// Shows the page's cursor on `window`.
-    fn show_cursor(&self, window: &Window) {
+    /// Shows the page's cursor on the pane's window.
+    fn show_cursor(&self) {
         let id = self.id;
-        with_window(self.window, |panes| panes.cursor = Some(id));
+        let window = &self.window;
+        with_window(window.id(), |panes| panes.cursor = Some(id));
         match &self.cursor {
             MouseCursor::Hidden => window.set_cursor_visible(false),
             MouseCursor::Custom(_) => {
@@ -470,32 +474,33 @@ impl Pane {
         }
     }
 
-    /// Turns `window`'s IME on for the page's focused field with its purpose.
-    /// It turns the IME off without a field or for a password field it cannot
-    /// mark as one. The window has one IME; the pane with the keys turns it off
-    /// whichever pane turned it on.
-    fn drive_ime(&self, window: &Window) {
+    /// Turns the window's IME on for the page's focused field with its
+    /// purpose. It turns the IME off without a field or for a password field
+    /// it cannot mark as one. The window has one IME; the pane with the keys
+    /// turns it off whichever pane turned it on.
+    fn drive_ime(&self) {
         let id = self.id;
+        let window = &self.window;
         match ime_purpose(window, self.purpose) {
             Some(purpose) => {
                 window.set_ime_allowed(true);
                 window.set_ime_purpose(purpose);
-                with_window(self.window, |panes| panes.ime = Some(id));
+                with_window(window.id(), |panes| panes.ime = Some(id));
                 if let Some(area) = self.ime_area {
-                    self.place_ime(window, area);
+                    self.place_ime(area);
                 }
             }
             None => {
-                if with_window(self.window, |panes| panes.ime.take().is_some()) {
+                if with_window(window.id(), |panes| panes.ime.take().is_some()) {
                     window.set_ime_allowed(false);
                 }
             }
         }
     }
 
-    /// Places `window`'s IME candidates at the page's `area`.
-    fn place_ime(&self, window: &Window, area: PixelRect) {
-        window.set_ime_cursor_area(
+    /// Places the window's IME candidates at the page's `area`.
+    fn place_ime(&self, area: PixelRect) {
+        self.window.set_ime_cursor_area(
             PhysicalPosition::new(
                 self.rect.x.saturating_add(area.x),
                 self.rect.y.saturating_add(area.y),
@@ -505,9 +510,9 @@ impl Pane {
     }
 
     /// Tells the browser where its surface sits on the screen.
-    fn place(&self, window: &Window) {
+    fn place(&self) {
         // Wayland tells no window its place on the screen
-        if let Ok(origin) = window.inner_position() {
+        if let Ok(origin) = self.window.inner_position() {
             let offset = |pixels: u32| i32::try_from(pixels).unwrap_or(i32::MAX);
             self.browser.set_screen_origin(
                 origin.x.saturating_add(offset(self.rect.x)),
@@ -532,20 +537,30 @@ impl Pane {
 
 impl Drop for Pane {
     fn drop(&mut self) {
-        let (window, id) = (self.window, self.id);
-        // Nothing to give up once the thread's storage has gone
-        let _ = WINDOWS.try_with(|windows| {
-            let mut windows = windows.borrow_mut();
-            if let Some(panes) = windows.get_mut(&window) {
+        let (window, id) = (self.window.id(), self.id);
+        let (ime, cursor) = WINDOWS
+            .try_with(|windows| {
+                let mut windows = windows.borrow_mut();
+                let Some(panes) = windows.get_mut(&window) else {
+                    return (false, false);
+                };
                 panes.count = panes.count.saturating_sub(1);
-                for slot in [&mut panes.keys, &mut panes.ime, &mut panes.cursor] {
-                    give_up(slot, id);
-                }
+                give_up(&mut panes.keys, id);
+                let ime = give_up(&mut panes.ime, id);
+                let cursor = give_up(&mut panes.cursor, id);
                 if panes.count == 0 {
                     windows.remove(&window);
                 }
-            }
-        });
+                (ime, cursor)
+            })
+            .unwrap_or((false, false));
+        if ime {
+            self.window.set_ime_allowed(false);
+        }
+        if cursor {
+            self.window.set_cursor_visible(true);
+            self.window.set_cursor(CursorIcon::Default);
+        }
     }
 }
 

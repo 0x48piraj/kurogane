@@ -11,13 +11,15 @@
 //! KUROGANE_PUMP_STATS=1 prints the frames taken, the pumps and Chromium's
 //! requests for one every second.
 
+use std::collections::HashMap;
 use std::error::Error;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
 use kurogane::{
-    AppInstance, GpuAdapter, GpuChoice, OffscreenEvent, FrameSink, OffscreenOptions, PixelRect,
+    AppInstance, FrameSink, GpuAdapter, GpuChoice, GpuFrames, OffscreenEvent, OffscreenOptions,
+    PixelRect, SlotId,
 };
 use kurogane_suite::embedding;
 use kurogane_wgpu::{Frame, Frames};
@@ -100,6 +102,10 @@ struct View {
     gpu: Gpu,
     pane: Pane,
     frames: Frames,
+    /// Ring whose slots the bind groups follow.
+    ring: GpuFrames,
+    /// Bind group of each slot the ring still holds.
+    bindings: HashMap<SlotId, wgpu::BindGroup>,
     /// Frame on the window and its bind group.
     shown: Option<(Frame, wgpu::BindGroup)>,
 }
@@ -141,14 +147,14 @@ impl ApplicationHandler<UserEvent> for Host {
         let Some(view) = &mut self.view else {
             return;
         };
-        if view.pane.window_event(&view.window, &event) {
+        if view.pane.window_event(&event) {
             return;
         }
         match event {
             WindowEvent::CloseRequested => self.runtime.handle().close_all_browsers(true),
             WindowEvent::Resized(size) => {
                 view.gpu.resize(size);
-                view.pane.set_rect(&view.window, filling(size));
+                view.pane.set_rect(filling(size));
             }
             WindowEvent::RedrawRequested => view.draw(),
             _ => {}
@@ -167,7 +173,7 @@ impl Host {
         let Some(view) = &mut self.view else {
             return;
         };
-        for event in view.pane.answer(&view.window, event_loop) {
+        for event in view.pane.answer(event_loop) {
             match event {
                 OffscreenEvent::Tooltip(Some(text)) => println!("tooltip: {text}"),
                 OffscreenEvent::GpuFramesFailed(problem) => eprintln!("frames stopped: {problem}"),
@@ -203,13 +209,16 @@ impl View {
                 .frames(FrameSink::gpu_frames())
                 .wake(pump.browser_wake()),
         )?;
-        let frames = Frames::new(&gpu.device, &gpu.queue, browser.gpu_frames())?;
-        let pane = Pane::new(&window, browser, filling(size));
+        let ring = browser.gpu_frames();
+        let frames = Frames::new(&gpu.device, &gpu.queue, ring.clone())?;
+        let pane = Pane::new(Arc::clone(&window), browser, filling(size));
         Ok(Self {
             window,
             gpu,
             pane,
             frames,
+            ring,
+            bindings: HashMap::new(),
             shown: None,
         })
     }
@@ -218,7 +227,7 @@ impl View {
     fn take_frame(&mut self) -> bool {
         match self.frames.latest() {
             Ok(Some(frame)) => {
-                let bind = self.gpu.bind(&frame);
+                let bind = self.bind(&frame);
                 // The frame shown before goes back to the ring
                 self.shown = Some((frame, bind));
                 self.window.request_redraw();
@@ -230,6 +239,20 @@ impl View {
                 false
             }
         }
+    }
+
+    /// Returns the bind group of `frame`, made once for each slot the ring
+    /// still holds.
+    fn bind(&mut self, frame: &Frame) -> wgpu::BindGroup {
+        let ring = &self.ring;
+        self.bindings.retain(|id, _| ring.holds(*id));
+        let slot = frame.slot();
+        if let Some(bind) = self.bindings.get(&slot) {
+            return bind.clone();
+        }
+        let bind = self.gpu.bind(frame);
+        self.bindings.insert(slot, bind.clone());
+        bind
     }
 
     /// Draws the frame shown.

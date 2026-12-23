@@ -10,7 +10,7 @@ The examples are in [`kurogane-suite/winit`](../kurogane-suite/winit). Run one f
 kurogane run --example winit_views_scheduler
 ```
 
-The others are `winit_views_poll`, `winit_views_timer` and `winit_native_embedding`.
+The others are `winit_views_poll`, `winit_views_timer`, `winit_native_embedding` and `winit_offscreen` (with the `wgpu` feature).
 
 ## Strategy comparison
 
@@ -167,6 +167,64 @@ impl ApplicationHandler<Instant> for ViewsDriver {
 * **macOS menus:** Kurogane installs the standard App, Edit and Window menus into an empty menu bar when it starts. A menu set before is kept. winit's event loop replaces them at launch with an App menu alone. That has no Edit menu and ⌘C, ⌘V and ⌘A reach no web view. Build the loop with `EventLoopBuilderExtMacOS::with_default_menu(false)` to keep Kurogane's menus as every example in [`kurogane-suite/winit`](../kurogane-suite/winit) does. Or install a menu of your own. Quit (⌘Q or the Dock's) closes Kurogane's browsers. The loop exits once `should_shutdown()` turns true.
 
 **Use when:** building a production application where resource use, battery life and exact animation timing matter. This follows the external message pump design Chromium's own [documentation on external message pumps](https://chromiumembedded.github.io/cef/general_usage#message-loop-integration) recommends for host-managed event loops.
+
+## Offscreen browsers in a host window _(aka the Ghost in the machine)_
+
+An offscreen browser has no native window of its own. Chromium composites its frames on the GPU or in software, hands them to the host and the host draws them wherever it likes. [`kurogane-winit`](../kurogane-winit) provides the pieces a winit loop needs. [`Pump`](../kurogane-winit/src/pump.rs) drives Chromium from the loop and carries browser wakes through the host's user event. [`Pane`](../kurogane-winit/src/pane.rs) places one browser in a winit window, forwards the window's pointer, keys and IME to it, and shows its cursor and IME state.
+
+The `winit_offscreen` example draws an offscreen browser's GPU frame ring into a winit window with `wgpu`. Start Kurogane and the pump before the event loop, as the reactive loop does:
+
+```rust
+use kurogane::{App, GpuChoice};
+use kurogane_winit::Pump;
+use winit::event_loop::EventLoop;
+
+let pump = Pump::new();
+let runtime = App::new("dist")
+    .offscreen()
+    .gpu_frames(GpuChoice::HighPerformance)
+    .scheduler(pump.scheduler())
+    .start_embedded()?;
+let event_loop = EventLoop::<UserEvent>::with_user_event().build()?;
+pump.connect(event_loop.create_proxy(), UserEvent::Kurogane);
+```
+
+Then make the window, the browser, its frame reader and its pane when the loop resumes:
+
+```rust
+use std::sync::Arc;
+
+use kurogane::{FrameSink, OffscreenOptions, PixelRect};
+use kurogane_winit::Pane;
+use winit::window::Window;
+
+let window = Arc::new(event_loop.create_window(Window::default_attributes())?);
+let size = window.inner_size();
+let browser = runtime.create_offscreen_browser(
+    "app://app/index.html",
+    OffscreenOptions::new(size.width, size.height, window.scale_factor())
+        .frames(FrameSink::gpu_frames())
+        .wake(pump.browser_wake()),
+)?;
+let frames = kurogane_wgpu::Frames::new(&device, &queue, browser.gpu_frames())?;
+let pane = Pane::new(
+    Arc::clone(&window),
+    browser,
+    PixelRect { x: 0, y: 0, width: size.width, height: size.height },
+);
+```
+
+* **User event:** Call `pump.wake(&runtime, wake)` for each wake the loop receives. It pumps Chromium when its earliest deadline has passed.
+* **Window event:** Pass every event to `pane.window_event(&event)`. A true return means the pane took the pointer or key. Handle `Resized` by calling `pane.set_rect` and resizing the drawing surface, `RedrawRequested` by drawing the newest frame, and `CloseRequested` by closing the browsers (`close_all_browsers(true)`).
+* **Loop turn:** Call `pump.about_to_wait(&runtime, event_loop)` from `about_to_wait`, then `pane.answer(event_loop)` for tooltips and close reports, and take the newest frame from `Frames::latest()`. `Pump` also keeps a message window on Windows so modal move and resize loops stay pumped when winit calls no `about_to_wait`.
+* **Input and ownership:** A window's first pane starts with its keys. `Pane::set_focused` moves the keys between panes of one window. The pane with the keys drives the window's IME and the pane under the pointer shows its cursor. Dropping a pane gives up its ownership and resets the window state it held.
+* **Frames:** `FrameSink::gpu_frames()` needs `.gpu_frames(GpuChoice::HighPerformance)` (or another choice) and the `gpu-frames` feature. `FrameSink::pixels`, `FrameSink::pixel_layers` and `FrameSink::shared_texture` send frames to callbacks instead. The `wake` option wakes the loop for browser events, including a published ring frame.
+
+The full example is in [`kurogane-suite/winit/offscreen.rs`](../kurogane-suite/winit/offscreen.rs). Run it from `kurogane-suite` with the `wgpu` feature:
+
+```bash
+kurogane run --example winit_offscreen --features wgpu
+```
 
 ## Host-managed native window embedding _(aka the Mad scientist)_
 

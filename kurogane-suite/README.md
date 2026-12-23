@@ -62,6 +62,7 @@ RUST_LOG=kurogane=debug kurogane run --example <name>
 | `winit_views_timer` | A winit loop that pumps Chromium at a fixed interval |
 | `winit_views_scheduler` | A winit loop that pumps Chromium when it asks |
 | `winit_native_embedding` | Chromium as a child browser inside a window winit owns |
+| `winit_offscreen` | An offscreen browser drawn in a winit window with wgpu |
 | `native_embedding` | Chromium as a child browser inside a window the system's own API makes (Win32, AppKit or Xlib) |
 | `sdl3_embedding` | Chromium as a child browser inside a window SDL3 owns |
 | `glfw_embedding` | Chromium as a child browser inside a window GLFW owns |
@@ -111,6 +112,16 @@ It shows the limits of DOM animation. It is not a benchmark. It covers:
 ### winit_views_scheduler
 
 `KUROGANE_PUMP_STATS=1` prints its pump rate every second.
+
+### winit_offscreen
+
+This example needs the `wgpu` feature:
+
+```bash
+kurogane run --example winit_offscreen --features wgpu
+```
+
+It draws an offscreen browser's GPU frame ring into a winit window with `wgpu`. `KUROGANE_PUMP_STATS=1` prints its pump and frame counts every second.
 
 ### Embedding hosts
 

@@ -122,6 +122,9 @@ jobs:
       - name: Clippy frame ring
         run: cargo clippy -p kurogane -p kurogane-wgpu --all-targets --features kurogane/gpu-frames --locked -- -D warnings
 
+      - name: Clippy offscreen example
+        run: cargo clippy -p kurogane-suite --example winit_offscreen --features wgpu --locked -- -D warnings
+
   # Generate each official starter from its default branch with this CLI and
   # bundle against checkout's Kurogane
   starters:

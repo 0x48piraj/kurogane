@@ -7,6 +7,7 @@
 //!
 //! ```no_run
 //! use std::error::Error;
+//! use std::sync::Arc;
 //!
 //! use kurogane::{App, AppInstance, FrameSink, OffscreenOptions, PixelRect};
 //! use kurogane_winit::{Pane, Pump, Wake};
@@ -22,13 +23,13 @@
 //! struct Host {
 //!     runtime: AppInstance,
 //!     pump: Pump,
-//!     page: Option<(Window, Pane)>,
+//!     page: Option<(Arc<Window>, Pane)>,
 //! }
 //!
 //! impl Host {
 //!     /// Opens the window and its page.
 //!     fn open(&mut self, event_loop: &ActiveEventLoop) -> Result<(), Box<dyn Error>> {
-//!         let window = event_loop.create_window(Window::default_attributes())?;
+//!         let window = Arc::new(event_loop.create_window(Window::default_attributes())?);
 //!         let size = window.inner_size();
 //!         let options = OffscreenOptions::new(size.width, size.height, window.scale_factor())
 //!             .frames(FrameSink::pixels(|_frame| { /* the host draws the frame */ }))
@@ -37,7 +38,7 @@
 //!             .runtime
 //!             .create_offscreen_browser("app://app/index.html", options)?;
 //!         let rect = PixelRect { x: 0, y: 0, width: size.width, height: size.height };
-//!         let pane = Pane::new(&window, browser, rect);
+//!         let pane = Pane::new(Arc::clone(&window), browser, rect);
 //!         self.page = Some((window, pane));
 //!         Ok(())
 //!     }
@@ -55,22 +56,22 @@
 //!         let UserEvent::Kurogane(wake) = event;
 //!         self.pump.wake(&self.runtime, wake);
 //!         // Windows' own move and size loops call no about_to_wait
-//!         if let Some((window, pane)) = &mut self.page {
-//!             for _event in pane.answer(window, event_loop) { /* tooltips, closes */ }
+//!         if let Some((_, pane)) = &mut self.page {
+//!             for _event in pane.answer(event_loop) { /* tooltips, closes */ }
 //!         }
 //!     }
 //!
 //!     fn window_event(&mut self, _: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
-//!         let Some((window, pane)) = &mut self.page else { return };
-//!         if !pane.window_event(window, &event) && matches!(event, WindowEvent::CloseRequested) {
+//!         let Some((_, pane)) = &mut self.page else { return };
+//!         if !pane.window_event(&event) && matches!(event, WindowEvent::CloseRequested) {
 //!             self.runtime.handle().close_all_browsers(true);
 //!         }
 //!     }
 //!
 //!     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
 //!         self.pump.about_to_wait(&self.runtime, event_loop);
-//!         if let Some((window, pane)) = &mut self.page {
-//!             for _event in pane.answer(window, event_loop) { /* tooltips, closes */ }
+//!         if let Some((_, pane)) = &mut self.page {
+//!             for _event in pane.answer(event_loop) { /* tooltips, closes */ }
 //!         }
 //!     }
 //! }
