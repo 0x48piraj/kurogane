@@ -258,8 +258,8 @@ let sign_in = Origin::parse("https://accounts.example.com").unwrap();
 App::new("dist")
     .on_new_window(move |request, _app| {
         if request.origin() == &sign_in {
-            // The sign-in page reports back to the page that opened it,
-            // so it has to run inside the app
+            // The sign-in page reports back to the page that opened it; it
+            // has to run inside the app
             NewWindowDecision::Allow
         } else {
             NewWindowDecision::Default
@@ -326,8 +326,8 @@ let sign_in = Origin::parse("https://accounts.example.com").unwrap();
 App::url("https://app.example.com")
     .on_navigation(move |navigation, _app| {
         if navigation.origin() == &sign_in {
-            // Lets the provider into this window; it sends the user back
-            // to app.example.com, which the window may always show
+            // Lets the provider into this window. The window may always show
+            // app.example.com; the provider sends the user back there
             NavigationDecision::Allow
         } else {
             NavigationDecision::Default
@@ -629,7 +629,7 @@ fn main() -> Result<(), RuntimeError> {
         })
         .start_embedded()?;
 
-    // Create the browser in your window with create_child_browser, then pump
+    // Create the browser in your window with create_child_browser then pump
     // until should_shutdown turns true
     runtime.shutdown();
     Ok(())
@@ -675,7 +675,7 @@ use kurogane::App;
 App::new("dist")
     .on_second_instance(|launch, app| {
         for arg in launch.args() {
-            // Relative to where the new launch started.
+            // Relative to where the new launch started
             let path = match launch.working_dir() {
                 Some(dir) => dir.join(arg),
                 None => arg.into(),
@@ -895,7 +895,7 @@ impl StreamHandler for Upload {
         Ok(())
     }
 
-    // The page holds the stream now: send, end, fail, or hand a clone of
+    // The page holds the stream now. Send, end, fail or hand a clone of
     // the responder to a thread of your own
     fn on_opened(&mut self, responder: &StreamResponder) -> Result<(), IpcError> {
         responder.send_data(b"ready")
@@ -928,7 +928,7 @@ stream.write(new TextEncoder().encode("hello"));
 stream.end();
 ```
 
-Handlers and sends fail with an `IpcError` as commands do. A string converts into one. The first `end` or `error` a handler sends closes the stream. Later sends fail with `stream closed`. When the page calls `end()` and `on_end` sends neither, the runtime ends the stream with `""`. The page always hears back. A stream a page left open fails with `The page left` when the page comes back from the back-forward cache.
+Handlers and sends fail with an `IpcError` as commands do. A string converts into one. The first `end` or `error` a handler sends closes the stream. Later sends fail with `stream closed`. The runtime ends the stream with `""` when the page calls `end()` and `on_end` sends neither. The page always hears back. A stream a page left open fails with `The page left` when the page comes back from the back-forward cache.
 
 Handlers run on the UI thread. A `StreamResponder` can be cloned and used from any thread. Streams follow the same access rule as commands. A chunk carries at most 64 MiB. See [Large data](#large-data) for chunk sizes.
 
@@ -1122,7 +1122,7 @@ Kurogane turns off what Chromium would run for every application and an applicat
 
 An `enable-features` entry turns a feature back on in any form Chromium reads (`Name`, `Name:param/value`, `Name<Study` or `*Name`).
 
-On macOS Chromium copies the application bundle into the user's temporary folder at every start, so the running application's code signature stays valid when an updater replaces the bundle in place. A killed application leaves its copy behind. An application whose updater replaces the bundle while it runs turns `MacAppCodeSignClone` back on.
+On macOS Chromium copies the application bundle into the user's temporary folder at every start. That keeps the running application's code signature valid when an updater replaces the bundle in place. A killed application leaves its copy behind. An application whose updater replaces the bundle while it runs turns `MacAppCodeSignClone` back on.
 
 ### Chromium preferences
 
@@ -1370,7 +1370,7 @@ use kurogane::{App, PumpRequest};
 const MAX_PUMP_DELAY: Duration = Duration::from_millis(1000 / 30);
 
 fn main() {
-    // CEF may call the scheduler from any thread: it hands the loop a deadline
+    // CEF may call the scheduler from any thread; it hands the loop a deadline
     let (wake, deadlines) = mpsc::channel::<Instant>();
 
     let runtime = App::url("https://example.com")
@@ -1423,8 +1423,17 @@ Kurogane supports several integration strategies for `winit`:
 * Fixed-interval pumping
 * Scheduler-driven pumping
 * Native embedding
+* Offscreen browsers in a host window
 
 See [docs/winit.md](winit.md) for examples and guidance.
+
+### Offscreen browsers in a host window
+
+An offscreen browser has no window of its own. Kurogane delivers its frames to the application, which draws them in a window the application already owns. `OffscreenOptions::new(width, height, scale)` sets the surface's pixels and scale; `.frames(...)` chooses pixel callbacks, shared textures or a GPU frame ring; `.wake(...)` wakes the host loop for browser events.
+
+`kurogane-winit` puts one in a winit window. `Pump` drives Chromium from the winit loop and carries browser wakes through the loop's user event. `Pane` takes the window's events through `window_event`, places the browser at a rectangle with `set_rect`, reports tooltips and closes through `answer`, and drives the window's cursor and IME. The panes of one window share its keys, IME and cursor; `set_focused` moves the keys.
+
+The `winit_offscreen` example draws a GPU frame ring into a winit window with `wgpu`. See [docs/winit.md](winit.md) for the loop and the API.
 
 ## Advanced: Browser delegates
 
