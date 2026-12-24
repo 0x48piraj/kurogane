@@ -111,12 +111,6 @@ pub(crate) struct BrowserEntry {
 }
 
 impl BrowserEntry {
-    /// Returns whether this browser's page may cancel its close or stay on a
-    /// navigation. An offscreen browser has no window to ask the user in.
-    pub(crate) fn page_may_stay(&self) -> bool {
-        !self.force_closed && self.metadata.rendering != Rendering::Offscreen
-    }
-
     /// Returns whether `origin` was let into this browser. An opaque origin
     /// never is.
     pub(crate) fn admits(&self, origin: &Origin) -> bool {

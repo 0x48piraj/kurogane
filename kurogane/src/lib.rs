@@ -22,6 +22,7 @@ mod registry;
 mod window;
 mod window_options;
 mod window_closing;
+mod before_unload;
 mod cef_string;
 mod client;
 mod hooks;
@@ -98,6 +99,7 @@ pub use offscreen::{
     PointerButton, SharedTextureFrame, TextureFormat, WheelDelta,
 };
 pub use navigation::{NavigationDecision, NavigationRequest};
+pub use before_unload::{BeforeUnload, UnloadDecision};
 pub use keyboard::{LogicalKey, PhysicalCode};
 pub use keys::{KeyDecision, KeyPress, Modifiers};
 pub use chrome_commands::{ChromeCommand, ChromeCommandRequest, CommandDecision};

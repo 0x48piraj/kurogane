@@ -6,6 +6,7 @@ use std::path::Path;
 use tanso::*;
 use tracing::{debug, warn};
 use crate::runtime::AppHandle;
+use crate::before_unload::{self, BeforeUnload, UnloadDecision};
 use crate::browser_registry::{BrowserId, BrowserType, Rendering};
 use crate::chrome_commands::KuroganeCommandHandler;
 use crate::context_menu;
@@ -1399,37 +1400,49 @@ fn application_browser(
 //
 // JS DIALOGS
 //
-// A page's beforeunload cannot hold an end no page may cancel. Every other
-// dialog keeps CEF's default
+// A page's beforeunload goes to the application's hook unless no page may
+// cancel. Every other dialog keeps CEF's default
 wrap_jsdialog_handler! {
     pub struct KuroganeJsdialogHandler {
         app: AppHandle,
     }
 
     impl JsdialogHandler {
-        // Leaves without asking once the application is ending or the page
-        // may not stay; Chromium asks the user otherwise. On macOS CEF would
-        // ask for an offscreen browser too and never finish its close
         fn on_before_unload_dialog(
             &self,
             browser: &mut Browser,
             _message_text: Option<&CefString>,
-            _is_reload: ::std::os::raw::c_int,
+            is_reload: ::std::os::raw::c_int,
             callback: &mut JsdialogCallback,
         ) -> ::std::os::raw::c_int {
-            // The guard ends with the block
-            let may_stay = !self.app.is_ending() && {
+            // The guard ends with the block, before the hook runs
+            let (id, forced, offscreen) = {
                 let reg = self.app.registry();
-                reg.browsers
+                let state = reg
+                    .browsers
                     .find_id_by_browser(browser)
-                    .and_then(|id| reg.browsers.get(id))
-                    .is_none_or(|state| state.page_may_stay())
+                    .and_then(|id| reg.browsers.get(id));
+                (
+                    application_browser(&reg, browser).map(|(id, _)| id),
+                    state.is_some_and(|state| state.force_closed),
+                    state.is_some_and(|state| state.metadata.rendering == Rendering::Offscreen),
+                )
             };
-            if may_stay {
-                return 0;
-            }
-            debug!("[Close] a page's beforeunload passed cef_id={}", browser.identifier());
-            callback.cont(1, None);
+            let decision = match id {
+                _ if forced || self.app.is_ending() => UnloadDecision::Leave,
+                Some(id) => before_unload::decide(&self.app, &BeforeUnload::new(id, is_reload != 0)),
+                None => UnloadDecision::Default,
+            };
+            let leaves = match decision {
+                UnloadDecision::Leave => true,
+                UnloadDecision::Stay => false,
+                // On macOS CEF would prompt for a browser with no window and
+                // never finish its close
+                UnloadDecision::Default if offscreen => true,
+                UnloadDecision::Default => return 0,
+            };
+            debug!("[Close] beforeunload answered cef_id={} leaves={leaves}", browser.identifier());
+            callback.cont(leaves.into(), None);
             1
         }
     }

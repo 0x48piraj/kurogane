@@ -24,6 +24,7 @@ use crate::credentials::CredentialStorage;
 use crate::gpu::GpuMode;
 use crate::capability::{FilesystemBuilder, FsConfigError};
 use crate::acl::Origin;
+use crate::before_unload::{BeforeUnload, UnloadDecision};
 use crate::chrome_commands::{ChromeCommandRequest, CommandDecision};
 use crate::context_menu::{ContextMenu, ContextMenuCommand};
 use crate::downloads::{DownloadDecision, DownloadRequest};
@@ -1282,6 +1283,46 @@ impl App {
         F: Fn(&WindowClosing, &AppHandle) + Send + Sync + 'static,
     {
         self.hooks.window_closing = Some(Box::new(f));
+        self
+    }
+
+    /// Decides whether a page that cancels `beforeunload` stays. It is asked
+    /// when its browser closes, reloads or navigates away.
+    ///
+    /// Chromium asks the user in a dialog of its own without a hook or when it
+    /// answers [`UnloadDecision::Default`]. An application that asks in its own
+    /// words answers [`UnloadDecision::Stay`], tells the page and closes the
+    /// browser once it has an answer
+    /// ([`BrowserHandle::close`](crate::BrowserHandle::close) with `force`).
+    ///
+    /// Chromium passes a page's `beforeunload` on only once the user has
+    /// clicked or typed in the page. A page nobody touched closes without
+    /// asking. A close with `force` and
+    /// [`AppHandle::shutdown`](crate::AppHandle::shutdown) never ask. Nor do
+    /// DevTools and Chromium's own pages.
+    ///
+    /// Runs on the UI thread and must not block. A hook that panics is logged
+    /// and the default applies. A later call replaces an earlier one.
+    ///
+    /// ```no_run
+    /// # use kurogane::{App, UnloadDecision};
+    /// App::new("dist")
+    ///     .on_before_unload(|unload, app| {
+    ///         if unload.is_reload() {
+    ///             return UnloadDecision::Leave;
+    ///         }
+    ///         if let Some(page) = app.get_browser_handle(unload.browser()) {
+    ///             page.execute_javascript("dispatchEvent(new Event('close-requested'))", "", 0);
+    ///         }
+    ///         UnloadDecision::Stay
+    ///     })
+    ///     .run_or_exit();
+    /// ```
+    pub fn on_before_unload<F>(mut self, f: F) -> Self
+    where
+        F: Fn(&BeforeUnload, &AppHandle) -> UnloadDecision + Send + Sync + 'static,
+    {
+        self.hooks.before_unload = Some(Box::new(f));
         self
     }
 

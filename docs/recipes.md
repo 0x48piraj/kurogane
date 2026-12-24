@@ -178,6 +178,34 @@ let options = WindowOptions::new().placement(WindowPlacement {
 });
 ```
 
+### Asking before a page goes
+
+A page with unsaved work cancels `beforeunload`. Chromium then asks the user in a dialog of its own. `App::on_before_unload` answers in its place. `UnloadDecision::Leave` lets the page go, `Stay` keeps the page and its window and `Default` leaves the question to Chromium. `BeforeUnload::is_reload` tells a reload from a close or a navigation.
+
+An application that asks in its own words keeps the page and tells it:
+
+```rust
+use kurogane::{App, UnloadDecision};
+
+App::new("dist")
+    .on_before_unload(|unload, app| {
+        if unload.is_reload() {
+            return UnloadDecision::Leave;
+        }
+        if let Some(page) = app.get_browser_handle(unload.browser()) {
+            page.execute_javascript("dispatchEvent(new Event('close-requested'))", "", 0);
+        }
+        UnloadDecision::Stay
+    })
+    .run_or_exit();
+```
+
+The page shows its question on `close-requested`. A command of the application's then closes the browser with `BrowserHandle::close(true)`.
+
+* Chromium asks only for a page the user has clicked or typed in. Any other page closes and the hook is not asked.
+* A close with `force` and `AppHandle::shutdown` never ask.
+* An offscreen browser has no window for Chromium's dialog. Its page leaves unless the hook answers `Stay`.
+
 ### Naming windows
 
 A name is the application's handle on a window and is never shown. `WindowOptions::name` gives it. `App::on_window_closing` reports it. `AppHandle::find_window_by_name` finds the open window by it.

@@ -424,8 +424,9 @@ impl OffscreenBrowser {
         order.call(HostCall::Repaint);
     }
 
-    /// Closes the browser. The page's unload handlers run first. None can
-    /// cancel the close.
+    /// Closes the browser. The page's unload handlers run first. A page can
+    /// cancel the close only through
+    /// [`App::on_before_unload`](crate::App::on_before_unload).
     /// [`OffscreenEvent::Closed`] tells that it closed.
     pub fn close(&self) {
         let mut order = self.order();
@@ -774,7 +775,11 @@ impl HostTask {
             HostCall::FrameRate(rate) => host.set_windowless_frame_rate(*rate),
             HostCall::BeginFrame => host.send_external_begin_frame(),
             HostCall::Repaint => host.invalidate(PaintElementType::VIEW),
-            HostCall::Close { force } => host.close_browser((*force).into()),
+            HostCall::Close { force } => BrowserHandle {
+                id: self.browser,
+                app: self.app.clone(),
+            }
+            .close(*force),
             // A drag the page started takes the pointer while it lasts and
             // ends on its release
             HostCall::PointerMove { event, leave } => {
