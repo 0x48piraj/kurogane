@@ -42,16 +42,12 @@ pub(crate) fn is_blank(url: &str) -> bool {
 }
 
 /// Returns the origin of the document `url` shows when a page of origin
-/// `from` loads it. A blank document (see [`is_blank`]) inherits `from`; a
-/// `blob:` URL has the origin it was made in.
+/// `from` loads it. A blank document (see [`is_blank`]) inherits `from`.
 pub(crate) fn document_origin(url: &str, from: &Origin) -> Origin {
     if is_blank(url) {
         return from.clone();
     }
-    match url::Url::parse(url) {
-        Ok(parsed) if parsed.scheme() == "blob" => Origin::from_url(parsed.path()),
-        _ => Origin::from_url(url),
-    }
+    Origin::from_url(url)
 }
 
 #[cfg(test)]

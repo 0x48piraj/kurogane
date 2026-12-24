@@ -830,7 +830,7 @@ See:
 
 ## Who may call a command
 
-By default only the application's own pages call a command. Those are the pages of `app://app` for `App::new` and of the start URL's origin for `App::url`. A page of any other origin is refused with code `-4`. That covers a page in a popup, an iframe or a window that followed a link. A sandboxed frame has an opaque origin and matches no rule.
+By default only the application's own pages call a command. Those are the pages of `app://app` for `App::new` and of the start URL's origin for `App::url`. A page of any other origin is refused with code `-4`. That covers a page in a popup, an iframe or a window that followed a link. A sandboxed frame has an opaque origin and matches no rule. A `blob:` page has the origin of the page that made it and may call what that page may. Show HTML you do not trust in a sandboxed frame.
 
 * `App::permit(name, origins)` opens a command to the origins named.
 * `App::permit_all(name)` opens a command to every origin.

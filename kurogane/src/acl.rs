@@ -29,9 +29,9 @@ use crate::error::ConfigError;
 /// Security origin of a frame as `scheme://host[:port]` or opaque.
 ///
 /// Serialized like `location.origin` with a lowercase scheme and host and
-/// default ports elided. Frames without a host (`file:`, `data:` and `about:`)
-/// and unparseable URLs are opaque. An opaque origin matches no rule and no
-/// grant.
+/// default ports elided. A `blob:` URL has the origin of the page that made it.
+/// Frames without a host (`file:`, `data:` and `about:`) and unparseable URLs
+/// are opaque. An opaque origin matches no rule and no grant.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Origin(Repr);
 
@@ -51,9 +51,14 @@ impl Origin {
 
     /// Returns the origin of the document at `url` (browser side; never fails).
     pub fn from_url(url: &str) -> Origin {
-        url::Url::parse(url)
+        let document = match url::Url::parse(url) {
+            // One level only, as in Chromium; a blob in a blob is opaque
+            Ok(parsed) if parsed.scheme() == "blob" => url::Url::parse(parsed.path()),
+            parsed => parsed,
+        };
+        document
             .ok()
-            .and_then(|parsed| Origin::tuple(&parsed))
+            .and_then(|document| Origin::tuple(&document))
             .unwrap_or(Origin::OPAQUE)
     }
 
@@ -333,8 +338,22 @@ mod tests {
     }
 
     #[test]
+    fn a_blob_has_the_origin_of_the_page_that_made_it() {
+        for (url, expected) in [
+            ("blob:app://app/7f1c", "app://app"),
+            ("blob:http://localhost:5173/7f1c", "http://localhost:5173"),
+            ("blob:https://app@evil.example/7f1c", "https://evil.example"),
+        ] {
+            assert_eq!(Origin::from_url(url), origin(expected), "{url}");
+        }
+    }
+
+    #[test]
     fn hostless_and_file_urls_are_opaque() {
         for url in [
+            "blob:null/7f1c",
+            "blob:file:///home/me/index.html",
+            "blob:blob:app://app/7f1c",
             "file:///home/me/index.html",
             "data:text/html,hi",
             "about:blank",
