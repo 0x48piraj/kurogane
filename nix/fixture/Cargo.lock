@@ -223,7 +223,7 @@ checksum = "8f42a60cbdf9a97f5d2305f08a87dc4e09308d1276d28c869c684d7777685682"
 
 [[package]]
 name = "kurogane"
-version = "0.0.6-beta.1"
+version = "0.0.6-beta.2"
 dependencies = [
  "ctrlc",
  "kurogane-layout",
@@ -246,14 +246,14 @@ dependencies = [
 
 [[package]]
 name = "kurogane-build"
-version = "0.0.6-beta.1"
+version = "0.0.6-beta.2"
 dependencies = [
  "tanso-build",
 ]
 
 [[package]]
 name = "kurogane-layout"
-version = "0.0.6-beta.1"
+version = "0.0.6-beta.2"
 dependencies = [
  "dirs",
  "thiserror",
@@ -526,7 +526,8 @@ dependencies = [
 [[package]]
 name = "tanso"
 version = "156.0.0+156.0.35"
-source = "git+https://github.com/kurogane-rs/tanso?rev=d2ed8cf7ca7cf57032745f6f3e0bf8435ef2faa7#d2ed8cf7ca7cf57032745f6f3e0bf8435ef2faa7"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b55d14619ef4e84cb5e75b6beb8073a56338327c12c036199e89ad55e5895748"
 dependencies = [
  "libloading",
  "objc2",
@@ -537,12 +538,14 @@ dependencies = [
 [[package]]
 name = "tanso-build"
 version = "156.0.0+156.0.35"
-source = "git+https://github.com/kurogane-rs/tanso?rev=d2ed8cf7ca7cf57032745f6f3e0bf8435ef2faa7#d2ed8cf7ca7cf57032745f6f3e0bf8435ef2faa7"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6518109615fa461167c8053a12d97a07da00e5df219fe6f01edf50c9ba0832e0"
 
 [[package]]
 name = "tanso-sys"
 version = "156.0.0+156.0.35"
-source = "git+https://github.com/kurogane-rs/tanso?rev=d2ed8cf7ca7cf57032745f6f3e0bf8435ef2faa7#d2ed8cf7ca7cf57032745f6f3e0bf8435ef2faa7"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b65184cb0c89e271b74877d1162585fc5fa5c240c45f27962d688c1c5af68ffe"
 dependencies = [
  "dirs",
  "libloading",

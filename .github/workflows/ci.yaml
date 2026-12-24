@@ -41,7 +41,6 @@ jobs:
       - run: cargo check -p kurogane-layout -p kurogane-cli -p kurogane-build --all-targets --locked
 
   # Check advisories, licenses, bans and dependency sources
-  # Note: tanso's git dependencies are outside advisory coverage; see deny.toml
   audit:
     name: cargo-deny
     runs-on: ubuntu-latest

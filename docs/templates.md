@@ -128,7 +128,7 @@ fn main() {
 
 ```toml
 [build-dependencies]
-kurogane-build = "=0.0.6-beta.1"
+kurogane-build = "=0.0.6-beta.2"
 ```
 
 On Windows it embeds the application manifest CEF's own executables carry. Without it Windows tells the application and the Chromium inside it that they run on Windows 8. `kurogane bundle` also writes the manifest beside a Windows bundle's executable for an application built without it.
@@ -208,10 +208,10 @@ Pin Kurogane to a release so generated projects build the same way every time. P
 
 ```toml
 [dependencies]
-kurogane = "=0.0.6-beta.1"
+kurogane = "=0.0.6-beta.2"
 
 [build-dependencies]
-kurogane-build = "=0.0.6-beta.1"
+kurogane-build = "=0.0.6-beta.2"
 ```
 
 ### Kurogane application manifest
