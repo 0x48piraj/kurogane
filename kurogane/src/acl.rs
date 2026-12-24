@@ -68,7 +68,8 @@ impl Origin {
     /// # Errors
     ///
     /// [`OriginError`] for a `text` that is not a URL, has no host, is a
-    /// `file:` URL or carries a path, query, fragment or credentials.
+    /// `blob:` or `file:` URL or carries a path, query, fragment or
+    /// credentials.
     pub fn parse(text: &str) -> Result<Origin, OriginError> {
         let fail = |reason| OriginError {
             input: text.to_owned(),
@@ -84,11 +85,11 @@ impl Origin {
         if !parsed.username().is_empty() || parsed.password().is_some() {
             return Err(fail("an origin has no credentials"));
         }
-        Origin::tuple(&parsed).ok_or_else(|| fail("the URL has no host, so its origin is opaque"))
+        Origin::tuple(&parsed).ok_or_else(|| fail("the origin of the URL is opaque"))
     }
 
     fn tuple(parsed: &url::Url) -> Option<Origin> {
-        if parsed.scheme() == "file" {
+        if matches!(parsed.scheme(), "blob" | "file") {
             return None;
         }
         let host = parsed.host_str()?;
@@ -354,6 +355,7 @@ mod tests {
             "blob:null/7f1c",
             "blob:file:///home/me/index.html",
             "blob:blob:app://app/7f1c",
+            "blob:blob://app/7f1c",
             "file:///home/me/index.html",
             "data:text/html,hi",
             "about:blank",
@@ -377,6 +379,7 @@ mod tests {
             "app://app?x",
             "app://app#y",
             "file:///x",
+            "blob://app",
             "https://u:p@x.example",
         ] {
             assert!(Origin::parse(bad).is_err(), "{bad}");
