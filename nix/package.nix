@@ -104,6 +104,14 @@ let
     libiconv
   ];
 
+  # macOS's own libiconv for applications to link
+  # A library in the Nix store would tie their bundles to this machine
+  systemLibiconv = runCommand "system-libiconv" { nativeBuildInputs = [ cctools ]; } ''
+    install -Dm644 ${lib.getLib libiconv}/lib/libiconv.2.dylib $out/lib/libiconv.2.dylib
+    install_name_tool -id /usr/lib/libiconv.2.dylib $out/lib/libiconv.2.dylib
+    ln -s libiconv.2.dylib $out/lib/libiconv.dylib
+  '';
+
   # Tools the installed CLI runs to build applications
   runtimeTools = [
     rustc
@@ -137,7 +145,9 @@ craneLib.buildPackage {
   # The user's git comes first; it holds their credential helpers
   postInstall = ''
     wrapProgram $out/bin/kurogane \
-      --prefix LIBRARY_PATH : ${lib.makeLibraryPath buildInputs} \
+      --prefix LIBRARY_PATH : ${
+        lib.makeLibraryPath (lib.optionals stdenv.hostPlatform.isDarwin [ systemLibiconv ] ++ buildInputs)
+      } \
       --set CEF_PATH ${cef-binary} \
       --prefix PATH : ${lib.makeBinPath runtimeTools} \
       --suffix PATH : ${lib.makeBinPath [ gitMinimal ]} \

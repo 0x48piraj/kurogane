@@ -1,5 +1,6 @@
 {
   lib,
+  cctools,
   coreutils,
   stdenvNoCC,
   craneLib,
@@ -14,6 +15,8 @@ in
 stdenvNoCC.mkDerivation {
   name = "kurogane-bundle-fixture";
   inherit src;
+
+  nativeBuildInputs = lib.optionals stdenvNoCC.hostPlatform.isDarwin [ cctools ];
 
   dontConfigure = true;
 
@@ -45,6 +48,20 @@ stdenvNoCC.mkDerivation {
         exit 1
       fi
     done
+
+    ${lib.optionalString stdenvNoCC.hostPlatform.isDarwin ''
+      # A bundle has to start on a Mac without Nix
+      # otool reads parentheses in a path as an archive member
+      find dist -type f -perm -u+x -print0 | while IFS= read -r -d "" file; do
+        install -m644 "$file" program
+        otool -L program
+      done > loads.txt
+      grep -q /usr/lib/libSystem loads.txt
+      if grep "^[[:space:]]*/nix/store" loads.txt; then
+        echo "the bundle links libraries in the Nix store" >&2
+        exit 1
+      fi
+    ''}
 
     mkdir -p "$out"
     (cd dist && find . | sort) > "$out/files.txt"
