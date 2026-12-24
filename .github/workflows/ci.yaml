@@ -115,6 +115,22 @@ jobs:
       - name: Build examples
         run: cargo build -p kurogane-suite --examples --locked
 
+      # CEF version follows tanso-sys in the lock
+      - uses: actions/cache@v4
+        if: runner.os == 'Linux'
+        with:
+          path: ~/.local/share/tanso/cef
+          key: cef-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
+
+      # Ubuntu's AppArmor blocks the user namespaces Chromium's sandbox needs
+      - name: Boot Chromium in both sandbox modes
+        if: runner.os == 'Linux'
+        run: |
+          cargo run -p kurogane-cli --locked -- install
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          KUROGANE_SMOKE_SANDBOX=disabled xvfb-run -a target/debug/examples/sandbox-smoke
+          KUROGANE_SMOKE_SANDBOX=chromium xvfb-run -a target/debug/examples/sandbox-smoke
+
       - name: Clippy
         run: cargo clippy -p kurogane -p kurogane-suite -p kurogane-winit --all-targets --locked -- -D warnings
 
