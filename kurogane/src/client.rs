@@ -646,14 +646,16 @@ fn key_event(app: &AppHandle, browser: &Browser, event: &KeyEvent) -> i32 {
 /// `browser`. Returns None when `chord` is no shortcut of Kurogane's and
 /// whether the key was handled otherwise. In the find bar a shortcut the
 /// application gives the page first runs after the find bar lets the key
-/// through.
+/// through. DevTools' windows keep their keys; the application is not asked.
 pub(crate) fn shortcut_chord(
     app: &AppHandle,
     browser: &Browser,
     chord: shortcuts::Chord,
 ) -> Option<bool> {
     let shortcut = chord.shortcut()?;
-    let browser_id = app.registry().browsers.find_id_by_browser(browser);
+    let KeyTarget::Window(browser_id) = key_target(app, browser) else {
+        return Some(false);
+    };
     let press = KeyPress::from_chord(
         chord.key(),
         chord.modifiers(),
