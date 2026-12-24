@@ -49,8 +49,11 @@ impl NewWindowRequest {
     /// origins are worked out as Kurogane works them out for a page's
     /// request.
     pub fn new(url: impl Into<String>, opener_url: &str) -> Self {
-        let url = url.into();
-        let opener_origin = Origin::from_url(opener_url);
+        Self::from_opener(url.into(), Origin::from_url(opener_url))
+    }
+
+    /// Request of a page of `opener_origin` for a window showing `url`.
+    pub(crate) fn from_opener(url: String, opener_origin: Origin) -> Self {
         let origin = document_origin(&url, &opener_origin);
         Self {
             url,
@@ -86,7 +89,7 @@ impl NewWindowRequest {
         &self.origin
     }
 
-    /// Origin of the page that asked.
+    /// Origin of the page that asked. A sandboxed frame's is opaque.
     pub fn opener_origin(&self) -> &Origin {
         &self.opener_origin
     }

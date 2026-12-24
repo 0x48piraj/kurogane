@@ -33,9 +33,13 @@ pub struct NavigationRequest {
 }
 
 impl NavigationRequest {
-    /// Navigation of a window showing `from_url` to `url`.
-    pub(crate) fn new(url: String, from_url: &str, user_gesture: bool, is_redirect: bool) -> Self {
-        let from_origin = Origin::from_url(from_url);
+    /// Navigation of a window showing a page of `from_origin` to `url`.
+    pub(crate) fn new(
+        url: String,
+        from_origin: Origin,
+        user_gesture: bool,
+        is_redirect: bool,
+    ) -> Self {
         let origin = document_origin(&url, &from_origin);
         Self {
             url,
@@ -143,7 +147,12 @@ mod tests {
     use super::*;
 
     fn request(url: &str, user_gesture: bool) -> NavigationRequest {
-        NavigationRequest::new(url.to_owned(), "app://app/index.html", user_gesture, false)
+        NavigationRequest::new(
+            url.to_owned(),
+            Origin::from_url("app://app/"),
+            user_gesture,
+            false,
+        )
     }
 
     #[test]
@@ -198,7 +207,12 @@ mod tests {
 
     #[test]
     fn a_blank_page_has_the_origin_of_the_page_it_replaces() {
-        let blank = NavigationRequest::new("about:blank".into(), "https://docs.rs/x", false, false);
+        let blank = NavigationRequest::new(
+            "about:blank".into(),
+            Origin::from_url("https://docs.rs/x"),
+            false,
+            false,
+        );
         assert_eq!(blank.origin(), &Origin::parse("https://docs.rs").unwrap());
         assert_eq!(blank.from_origin(), blank.origin());
     }

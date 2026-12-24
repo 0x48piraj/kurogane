@@ -94,7 +94,7 @@ wrap_life_span_handler! {
         ) -> i32 {
             // Decided before the geometry is saved because CEF reports no
             // abort for a popup canceled here
-            let request = new_window_request(frame, target_url, target_disposition, user_gesture);
+            let request = new_window_request(&self.app, browser, frame, target_url, target_disposition, user_gesture);
             match new_window::decide(&self.app, &request) {
                 // An offscreen page opens no window of its own
                 Outcome::Open if self.surface.offscreen().is_some() => {
@@ -278,15 +278,17 @@ fn has_qualifier(transition: TransitionType, flag: TransitionType) -> bool {
 /// Returns the request a page in `frame` makes for a window showing
 /// `target_url`.
 fn new_window_request(
+    app: &AppHandle,
+    browser: &Browser,
     frame: &Frame,
     target_url: Option<&CefString>,
     disposition: WindowOpenDisposition,
     user_gesture: i32,
 ) -> NewWindowRequest {
-    let opener_url = CefString::from(&frame.url()).to_string();
-    NewWindowRequest::new(
+    let id = app.registry().browsers.find_id_by_browser(browser);
+    NewWindowRequest::from_opener(
         target_url.map(CefString::to_string).unwrap_or_default(),
-        &opener_url,
+        context_menu::frame_origin(app, id, frame),
     )
     .with_user_gesture(user_gesture != 0)
     .with_kind(new_window_kind(disposition))
@@ -356,14 +358,14 @@ wrap_request_handler! {
             if frame.is_main() == 0 {
                 return 0;
             }
-            let from = CefString::from(&frame.url()).to_string();
-            let navigation = NavigationRequest::new(url, &from, user_gesture != 0, is_redirect != 0);
+            let id = self.app.registry().browsers.find_id_by_browser(browser);
+            let from = context_menu::frame_origin(&self.app, id, frame);
+            let navigation = NavigationRequest::new(url, from, user_gesture != 0, is_redirect != 0);
             let origin = navigation.origin().clone();
 
             // What this browser may show; the guard ends before the hook runs
-            let (id, admitted) = {
+            let admitted = {
                 let mut reg = self.app.registry();
-                let id = reg.browsers.find_id_by_browser(browser);
                 let state = id.and_then(|id| reg.browsers.get(id));
                 let kind = state.map(|state| state.metadata.browser_type);
                 let opener = state.and_then(|state| state.metadata.opener_id);
@@ -383,15 +385,14 @@ wrap_request_handler! {
                 if has_qualifier(transition, FORWARD_BACK) {
                     return 0;
                 }
-                let admitted = (!origin.is_opaque() && origin == *self.app.app_origin())
+                (!origin.is_opaque() && origin == *self.app.app_origin())
                     || is_blank(navigation.url())
                     || is_chromium_page(navigation.url())
                     || state.is_some_and(|state| state.admits(&origin))
                     || (kind == Some(BrowserType::Popup)
                         && opener
                             .and_then(|opener| reg.browsers.get_mut(opener))
-                            .is_some_and(|opener| opener.take_popup_origin(&origin)));
-                (id, admitted)
+                            .is_some_and(|opener| opener.take_popup_origin(&origin)))
             };
 
             match navigation::decide(&self.app, &navigation, admitted) {
@@ -428,7 +429,7 @@ wrap_request_handler! {
             if !opens_new_window(target_disposition) {
                 return 0;
             }
-            let request = new_window_request(frame, Some(target_url), target_disposition, user_gesture);
+            let request = new_window_request(&self.app, browser, frame, Some(target_url), target_disposition, user_gesture);
             match new_window::decide(&self.app, &request) {
                 // An offscreen page opens no window of its own
                 Outcome::Open if self.offscreen => {

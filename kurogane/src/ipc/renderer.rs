@@ -364,12 +364,61 @@ wrap_render_process_handler! {
         }
 
         fn load_handler(&self) -> Option<LoadHandler> {
-            for delegate in &self.delegates {
-                if let Some(handler) = delegate.load_handler() {
-                    return Some(handler);
-                }
+            let delegate = self.delegates.iter().find_map(|delegate| delegate.load_handler());
+            Some(IpcLoadHandler::new(delegate))
+        }
+    }
+}
+
+wrap_load_handler! {
+    struct IpcLoadHandler {
+        delegate: Option<LoadHandler>,
+    }
+
+    impl LoadHandler {
+        fn on_loading_state_change(
+            &self,
+            browser: &mut Browser,
+            is_loading: i32,
+            can_go_back: i32,
+            can_go_forward: i32,
+        ) {
+            if let Some(delegate) = &self.delegate {
+                delegate.on_loading_state_change(browser, is_loading, can_go_back, can_go_forward);
             }
-            None
+        }
+
+        fn on_load_start(
+            &self,
+            browser: &mut Browser,
+            frame: &mut Frame,
+            transition_type: TransitionType,
+        ) {
+            // A document that runs no script gets its context only when asked
+            // for. A sandboxed one is announced from on_context_created
+            let _ = frame.v8_context();
+            if let Some(delegate) = &self.delegate {
+                delegate.on_load_start(browser, frame, transition_type);
+            }
+        }
+
+        fn on_load_end(&self, browser: &mut Browser, frame: &mut Frame, http_status_code: i32) {
+            if let Some(delegate) = &self.delegate {
+                delegate.on_load_end(browser, frame, http_status_code);
+            }
+        }
+
+        fn on_load_error(
+            &self,
+            browser: &mut Browser,
+            frame: &mut Frame,
+            error_code: Errorcode,
+            error_text: Option<&CefString>,
+            failed_url: &CefString,
+        ) {
+            if let Some(delegate) = &self.delegate {
+                delegate.on_load_error(browser, frame, error_code, error_text, failed_url);
+            }
         }
     }
 }

@@ -1873,8 +1873,12 @@ mod tests {
         assert!(ends(|h| {
             hook(&request, h);
         }));
-        let navigation =
-            NavigationRequest::new("app://app/b.html".into(), "app://app/", false, false);
+        let navigation = NavigationRequest::new(
+            "app://app/b.html".into(),
+            Origin::from_url("app://app/"),
+            false,
+            false,
+        );
         let hook = app.hooks.navigation.as_ref().expect("registered");
         assert!(ends(|h| {
             hook(&navigation, h);

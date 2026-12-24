@@ -745,8 +745,8 @@ impl Document {
 }
 
 /// Process message a renderer sends the browser when a document whose own
-/// origin is opaque (a sandboxed document) gets its script context. CEF's
-/// menu reports only URLs; they hide a sandbox.
+/// origin is opaque (a sandboxed document) gets its script context. CEF
+/// reports only URLs; they hide a sandbox.
 pub(crate) const OPAQUE_DOCUMENT: &str = "kurogane-opaque-document";
 /// Process message a renderer sends the browser when that context goes.
 pub(crate) const OPAQUE_DOCUMENT_GONE: &str = "kurogane-opaque-document-gone";
@@ -754,7 +754,7 @@ pub(crate) const OPAQUE_DOCUMENT_GONE: &str = "kurogane-opaque-document-gone";
 /// Notes or forgets the opaque document of `frame` in `browser` from the
 /// renderer's [`OPAQUE_DOCUMENT`] or [`OPAQUE_DOCUMENT_GONE`] in `message`.
 /// Returns whether `message` was one of those. A renderer that claims a
-/// document is opaque only makes its menu's target more cautious.
+/// document is opaque only loses its page's origin.
 pub(crate) fn opaque_document(
     app: &AppHandle,
     browser: &Browser,
@@ -779,6 +779,22 @@ pub(crate) fn opaque_document(
         }
     }
     true
+}
+
+/// Returns the origin of the document `frame` shows in `browser`. A sandboxed
+/// document's is opaque whatever its URL says.
+pub(crate) fn frame_origin(app: &AppHandle, browser: Option<BrowserId>, frame: &Frame) -> Origin {
+    let id = FrameId::of(frame);
+    let opaque = browser.is_some_and(|browser| {
+        app.registry()
+            .browsers
+            .get(browser)
+            .is_some_and(|state| state.opaque_documents.contains(&id))
+    });
+    if opaque {
+        return Origin::OPAQUE;
+    }
+    Origin::from_url(&CefString::from(&frame.url()).to_string())
 }
 
 /// Renderer of menu items into Chromium's menu model. The application's
@@ -869,16 +885,13 @@ impl Render<'_> {
 }
 
 /// Returns `params` as the target of a right-click in `browser`.
-fn target_of(params: &ContextMenuParams, browser: Option<BrowserId>) -> ContextMenuTarget {
+fn target_of(
+    params: &ContextMenuParams,
+    browser: Option<BrowserId>,
+    origin: Origin,
+) -> ContextMenuTarget {
     let text = |value: CefStringUserfree| CefString::from(&value).to_string();
     let some = |value: String| (!value.is_empty()).then_some(value);
-    let page_url = text(params.page_url());
-    let frame_url = text(params.frame_url());
-    let origin = Origin::from_url(if frame_url.is_empty() {
-        &page_url
-    } else {
-        &frame_url
-    });
     ContextMenuTarget {
         origin,
         link_url: some(text(params.link_url())),
@@ -887,8 +900,8 @@ fn target_of(params: &ContextMenuParams, browser: Option<BrowserId>) -> ContextM
         editable: params.is_editable() != 0,
         misspelled_word: some(text(params.misspelled_word())),
         position: (params.xcoord(), params.ycoord()),
-        page_url,
-        frame_url,
+        page_url: text(params.page_url()),
+        frame_url: text(params.frame_url()),
         browser,
     }
 }
@@ -968,20 +981,7 @@ pub(crate) fn build(
         }
         _ => Style::Chrome,
     };
-    let mut target = target_of(params, id);
-    // A sandboxed document's own origin is opaque whatever its URL says
-    let frame_id = FrameId::of(frame);
-    let opaque = id
-        .and_then(|id| {
-            app.registry()
-                .browsers
-                .get(id)
-                .map(|state| state.opaque_documents.contains(&frame_id))
-        })
-        .unwrap_or(false);
-    if opaque {
-        target.origin = Origin::OPAQUE;
-    }
+    let target = target_of(params, id, frame_origin(app, id, frame));
     let spelling = spelling_items(model, style);
     let has_spelling = !spelling.0.is_empty() || !spelling.1.is_empty();
     let defaults = default_items(&target, has_spelling, cfg!(debug_assertions));
