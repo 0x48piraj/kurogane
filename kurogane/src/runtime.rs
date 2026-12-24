@@ -1019,8 +1019,9 @@ impl BrowserHandle {
 
     /// Closes the browser.
     ///
-    /// With `force` false the page's unload handlers run first and may cancel
-    /// the close. The call does not wait. The browser is gone once CEF has
+    /// The page's unload handlers run first. With `force` false a page's
+    /// `beforeunload` may cancel the close. With `force` true none can. The
+    /// call does not wait. The browser is gone once CEF has
     /// finished closing it. A browser embedded in the application's own
     /// window closes without asking that window to close.
     pub fn close(&self, force: bool) {
@@ -1030,6 +1031,9 @@ impl BrowserHandle {
                 b.identifier(),
                 b.is_loading()
             );
+            if force {
+                self.app.registry().browsers.force_closed(self.id);
+            }
             if let Some(h) = b.host() {
                 h.close_browser(force as i32);
             }

@@ -106,9 +106,17 @@ pub(crate) struct BrowserEntry {
     /// as their renderer reports them
     /// ([`crate::context_menu::opaque_document`]).
     pub opaque_documents: Vec<FrameId>,
+    /// Whether the application closed this browser with `force`.
+    pub force_closed: bool,
 }
 
 impl BrowserEntry {
+    /// Returns whether this browser's page may cancel its close or stay on a
+    /// navigation. An offscreen browser has no window to ask the user in.
+    pub(crate) fn page_may_stay(&self) -> bool {
+        !self.force_closed && self.metadata.rendering != Rendering::Offscreen
+    }
+
     /// Returns whether `origin` was let into this browser. An opaque origin
     /// never is.
     pub(crate) fn admits(&self, origin: &Origin) -> bool {
@@ -183,6 +191,14 @@ impl BrowserRegistry {
         }
     }
 
+    /// Notes that the application closes browser `id` with `force`. CEF still
+    /// asks its page.
+    pub fn force_closed(&mut self, id: BrowserId) {
+        if let Some(state) = self.browsers.get_mut(&id) {
+            state.force_closed = true;
+        }
+    }
+
     /// Sets the type of a registered browser and the browser that opened it.
     pub fn classify(
         &mut self,
@@ -225,6 +241,7 @@ impl BrowserRegistry {
             file_dialogs: PendingFileDialogs::default(),
             context_menu: None,
             opaque_documents: Vec::new(),
+            force_closed: false,
         };
         debug!(
             "[BrowserRegistry] registered browser {} (type={:?})",

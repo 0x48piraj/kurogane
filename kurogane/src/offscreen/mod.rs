@@ -424,7 +424,8 @@ impl OffscreenBrowser {
         order.call(HostCall::Repaint);
     }
 
-    /// Asks the browser to close. The page's unload handlers may cancel.
+    /// Closes the browser. The page's unload handlers run first. None can
+    /// cancel the close.
     /// [`OffscreenEvent::Closed`] tells that it closed.
     pub fn close(&self) {
         let mut order = self.order();

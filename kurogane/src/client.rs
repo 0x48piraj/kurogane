@@ -1407,23 +1407,30 @@ wrap_jsdialog_handler! {
     }
 
     impl JsdialogHandler {
-        // Leaves the page without asking once the application is ending;
-        // until then Chromium asks the user
+        // Leaves without asking once the application is ending or the page
+        // may not stay; Chromium asks the user otherwise. On macOS CEF would
+        // ask for an offscreen browser too and never finish its close
         fn on_before_unload_dialog(
             &self,
-            _browser: &mut Browser,
+            browser: &mut Browser,
             _message_text: Option<&CefString>,
             _is_reload: ::std::os::raw::c_int,
             callback: &mut JsdialogCallback,
         ) -> ::std::os::raw::c_int {
-            match callback {
-                callback if self.app.is_ending() => {
-                    debug!("[Close] a page's beforeunload passed: the application is ending");
-                    callback.cont(1, None);
-                    1
-                }
-                _ => 0,
+            // The guard ends with the block
+            let may_stay = !self.app.is_ending() && {
+                let reg = self.app.registry();
+                reg.browsers
+                    .find_id_by_browser(browser)
+                    .and_then(|id| reg.browsers.get(id))
+                    .is_none_or(|state| state.page_may_stay())
+            };
+            if may_stay {
+                return 0;
             }
+            debug!("[Close] a page's beforeunload passed cef_id={}", browser.identifier());
+            callback.cont(1, None);
+            1
         }
     }
 }
