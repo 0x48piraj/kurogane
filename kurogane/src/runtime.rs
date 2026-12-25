@@ -3,6 +3,7 @@ use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use std::marker::PhantomData;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
 
 use crate::acl::Origin;
 use crate::cef_app::KuroganeApp;
@@ -274,32 +275,42 @@ fn execute_subprocesses(args: &Args, app: &mut App, sandbox_info: *mut u8) {
     debug!("Continuing as browser process");
 }
 
+/// Time within which a second signal is the first one again. `npm run` passes
+/// on a Ctrl+C the terminal has already sent to the application.
+const SAME_SIGNAL: Duration = Duration::from_millis(500);
+
 /// Installs a Ctrl+C handler that closes every browser as closing the
-/// windows by hand would.
+/// windows by hand would. A page may cancel that. A second Ctrl+C ends the
+/// application as [`AppHandle::shutdown`] does.
 ///
 /// ctrlc keeps the handler until the process exits. The handler holds the
 /// runtime weakly and keeps no application state alive once it has ended.
 fn install_ctrlc_handler(app: &AppHandle) {
     let runtime = app.downgrade();
     // ctrlc runs the handler on its one "ctrl-c" thread one signal at a
-    // time; a plain flag is enough
-    let mut quitting = false;
+    // time; a plain variable is enough
+    let mut first: Option<Instant> = None;
 
     let installed = ctrlc::set_handler(move || {
         debug!("SIGINT received");
 
-        // Only act on the first signal (dev hammers Ctrl+C twice)
-        if std::mem::replace(&mut quitting, true) {
-            debug!("Shutdown already in progress");
-            return;
-        }
-
-        debug!("Scheduling browser shutdown on UI thread");
+        let force = match first {
+            Some(first) if first.elapsed() < SAME_SIGNAL => {
+                debug!("Shutdown already in progress");
+                return;
+            }
+            Some(_) => true,
+            None => {
+                first = Some(Instant::now());
+                false
+            }
+        };
+        debug!("Scheduling browser shutdown on UI thread, force={force}");
 
         // Unload handlers still run as for a window closed by hand; nothing
         // to close once the application has ended
         if let Some(app) = AppHandle::upgrade(&runtime) {
-            app.request(Close::Everything { force: false });
+            app.request(Close::Everything { force });
         }
     });
 
