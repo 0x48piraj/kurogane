@@ -23,6 +23,7 @@ mod window;
 mod window_options;
 mod window_closing;
 mod before_unload;
+mod close_request;
 mod cef_string;
 mod client;
 mod hooks;
@@ -100,6 +101,7 @@ pub use offscreen::{
 };
 pub use navigation::{NavigationDecision, NavigationRequest};
 pub use before_unload::{BeforeUnload, UnloadDecision};
+pub use close_request::{CloseDecision, CloseRequest};
 pub use keyboard::{LogicalKey, PhysicalCode};
 pub use keys::{KeyDecision, KeyPress, Modifiers};
 pub use chrome_commands::{ChromeCommand, ChromeCommandRequest, CommandDecision};

@@ -9,6 +9,7 @@
 
 use crate::before_unload::{BeforeUnload, UnloadDecision};
 use crate::chrome_commands::{ChromeCommandRequest, CommandDecision};
+use crate::close_request::{CloseDecision, CloseRequest};
 use crate::context_menu::{ContextMenu, ContextMenuCommand};
 use crate::downloads::{DownloadDecision, DownloadRequest};
 use crate::drag::{DragDecision, DragEnter};
@@ -72,6 +73,10 @@ pub(crate) type FullscreenChangeHook = Box<dyn Fn(&FullscreenChange, &AppHandle)
 pub(crate) type BeforeUnloadHook =
     Box<dyn Fn(&BeforeUnload, &AppHandle) -> UnloadDecision + Send + Sync>;
 
+/// What [`App::on_close_requested`](crate::App::on_close_requested) stores.
+pub(crate) type CloseRequestedHook =
+    Box<dyn Fn(&CloseRequest, &AppHandle) -> CloseDecision + Send + Sync>;
+
 /// Hooks the application registered.
 #[derive(Default)]
 pub(crate) struct Hooks {
@@ -89,4 +94,5 @@ pub(crate) struct Hooks {
     pub title_change: Option<TitleChangeHook>,
     pub fullscreen_change: Option<FullscreenChangeHook>,
     pub before_unload: Option<BeforeUnloadHook>,
+    pub close_requested: Option<CloseRequestedHook>,
 }

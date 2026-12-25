@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 use crate::acl::Origin;
 use crate::cef_app::KuroganeApp;
 use crate::client::{KuroganeClient, Surface};
+use crate::close_request;
 use crate::error::{CefLocation, RuntimeError};
 use crate::hooks::Hooks;
 use crate::browser_registry::{BrowserId, BrowserMetadata, BrowserType};
@@ -327,9 +328,10 @@ fn install_ctrlc_handler(app: &AppHandle) {
 /// completes immediately without browsers or windows. A window whose browser
 /// is still being created remains open for this purpose.
 ///
-/// `force` uses `CloseBrowser(true)`. It also closes unlinked Views windows
-/// directly (those whose browser is not created yet or has closed); linked
-/// windows close with their browser.
+/// `force` uses `CloseBrowser(true)`. Without it a window the application
+/// keeps ([`crate::close_request`]) leaves everything open. Unlinked Views
+/// windows (those whose browser is not created yet or has closed) close
+/// directly; linked windows close with their browser.
 ///
 /// A forced close cannot be canceled. No browser can outlive shutdown.
 /// Cancelable closes provide no equivalent signal from CEF.
@@ -345,21 +347,27 @@ fn close_all(app: &AppHandle, force: bool) {
         return;
     }
 
+    // Every window is asked before anything closes; one that stays keeps the
+    // application whole
+    if !force {
+        let mut windows = app.window_ids();
+        windows.sort_by_key(WindowId::as_u32);
+        if windows
+            .into_iter()
+            .any(|window| close_request::keeps(app, window, true))
+        {
+            return;
+        }
+    }
+
     // Close all browsers first; in Views mode this cascades to close their parent windows.
     // Embedded mode has no Views windows
     close_browsers(app, force);
 
-    // In a forced close linked windows close with their browser. Close only
-    // unlinked windows directly
-    let windows = {
-        let reg = app.registry();
-        if force {
-            reg.windows.unlinked()
-        } else {
-            reg.windows.all()
-        }
-    };
-    close_windows(windows);
+    // Linked windows close with their browser. The guard ends with the
+    // statement
+    let unlinked = app.registry().windows.unlinked();
+    close_windows(unlinked);
 }
 
 /// Closes the given Views windows. UI thread only.
@@ -781,7 +789,9 @@ impl AppHandle {
         reg.windows.iter().map(|(id, _)| *id).collect()
     }
 
-    /// Closes all open windows.
+    /// Asks all open windows to close. Each may stay
+    /// ([`App::on_close_requested`](crate::App::on_close_requested)) and so
+    /// may its page.
     ///
     /// Safe to call from any thread. CEF's windows close only on the UI
     /// thread; a call from elsewhere is posted there. Does nothing once

@@ -188,6 +188,31 @@ fn exit_id() -> Option<c_int> {
     *ID.get_or_init(|| tanso::id_for_command_id_name(c"IDC_EXIT"))
 }
 
+/// Returns the ID of Chromium's command that closes a page as Ctrl+W does.
+fn close_tab_id() -> Option<c_int> {
+    static ID: OnceLock<Option<c_int>> = OnceLock::new();
+    *ID.get_or_init(|| tanso::id_for_command_id_name(c"IDC_CLOSE_TAB"))
+}
+
+/// Closes the application window that shows `browser` as its close button
+/// does. Returns false for any other browser. UI thread only.
+fn close_window_of(app: &AppHandle, browser: Option<BrowserId>) -> bool {
+    // The guard ends with the block; the close runs the window delegate
+    let window = {
+        let reg = app.registry();
+        browser
+            .and_then(|browser| reg.windows.window_id_for_browser(browser))
+            .filter(|&id| reg.windows.closable(id).is_some())
+            .and_then(|id| reg.windows.get(id))
+            .map(|entry| entry.window.clone())
+    };
+    let Some(window) = window else {
+        return false;
+    };
+    window.close();
+    true
+}
+
 /// What Kurogane does with a command.
 enum Verdict {
     /// An allowlisted command the application is asked about.
@@ -276,6 +301,15 @@ wrap_command_handler! {
                 Verdict::Ask(command) => {
                     let browser_id = self.app.registry().browsers.find_id_by_browser(browser);
                     match decide(&self.app, command, browser_id) {
+                        // Chromium would close the page without asking the
+                        // window
+                        CommandDecision::Default
+                            if Some(command_id) == close_tab_id()
+                                && close_window_of(&self.app, browser_id) =>
+                        {
+                            debug!("[Commands] {command:?} ({command_id}) closes the window");
+                            1
+                        }
                         CommandDecision::Default => {
                             debug!("[Commands] {command:?} ({command_id}) runs");
                             0 // Not handled; CEF runs the command

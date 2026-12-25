@@ -26,6 +26,7 @@ use crate::capability::{FilesystemBuilder, FsConfigError};
 use crate::acl::Origin;
 use crate::before_unload::{BeforeUnload, UnloadDecision};
 use crate::chrome_commands::{ChromeCommandRequest, CommandDecision};
+use crate::close_request::{CloseDecision, CloseRequest};
 use crate::context_menu::{ContextMenu, ContextMenuCommand};
 use crate::downloads::{DownloadDecision, DownloadRequest};
 use crate::drag::{DragDecision, DragEnter};
@@ -1283,6 +1284,52 @@ impl App {
         F: Fn(&WindowClosing, &AppHandle) + Send + Sync + 'static,
     {
         self.hooks.window_closing = Some(Box::new(f));
+        self
+    }
+
+    /// Decides whether a window asked to close does. The user asks with the
+    /// close button, a shortcut, macOS's Quit or Ctrl+C and the application
+    /// with [`AppHandle::close_all_windows`](crate::AppHandle::close_all_windows).
+    ///
+    /// [`CloseDecision::Keep`] keeps the window open for an application that
+    /// asks its user first or runs on in the background. It closes the window
+    /// later with [`BrowserHandle::close`](crate::BrowserHandle::close), which
+    /// does not ask again. Without a hook or with [`CloseDecision::Default`]
+    /// the window closes unless its page asks to stay
+    /// ([`on_before_unload`](App::on_before_unload)).
+    ///
+    /// Quit and Ctrl+C ask every window before anything closes
+    /// ([`CloseRequest::is_quit`]). The first one kept stops the end and the
+    /// rest are not asked. A second Ctrl+C ends the application without
+    /// asking.
+    ///
+    /// A close with `force`,
+    /// [`AppHandle::shutdown`](crate::AppHandle::shutdown) and a page's
+    /// `window.close()` do not ask. Nor do popups, DevTools or a browser in
+    /// the application's own window.
+    ///
+    /// Runs on the UI thread and must not block. A hook that panics is logged
+    /// and the window closes. A later call replaces an earlier one.
+    ///
+    /// ```no_run
+    /// # use kurogane::{App, CloseDecision};
+    /// App::new("dist")
+    ///     .on_close_requested(|request, app| {
+    ///         if request.is_quit() {
+    ///             return CloseDecision::Default;
+    ///         }
+    ///         if let Some(page) = app.get_browser_handle(request.browser()) {
+    ///             page.execute_javascript("dispatchEvent(new Event('close-requested'))", "", 0);
+    ///         }
+    ///         CloseDecision::Keep
+    ///     })
+    ///     .run_or_exit();
+    /// ```
+    pub fn on_close_requested<F>(mut self, f: F) -> Self
+    where
+        F: Fn(&CloseRequest, &AppHandle) -> CloseDecision + Send + Sync + 'static,
+    {
+        self.hooks.close_requested = Some(Box::new(f));
         self
     }
 

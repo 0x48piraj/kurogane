@@ -12,6 +12,7 @@ use tracing::{debug, warn};
 use crate::browser_registry::{BrowserId, BrowserType, Rendering};
 use crate::cef_string::owned_by_cef;
 use crate::client::{KuroganeClient, Surface};
+use crate::close_request;
 use crate::error::RuntimeError;
 use crate::runtime::AppHandle;
 use crate::window_options::{WindowOptions, WindowState};
@@ -709,9 +710,13 @@ wrap_window_delegate! {
             1
         }
 
-        // CEF's default is true. The window asks its browser instead as
-        // cefsimple's CanClose does; the page's unload handlers can then run
+        // CEF's default is true. The window asks the application and then its
+        // browser as cefsimple's CanClose does; the page's unload handlers can
+        // then run
         fn can_close(&self, _window: &mut Window) -> ::std::os::raw::c_int {
+            if close_request::keeps(&self.app, self.window_id, false) {
+                return 0;
+            }
             if let Some(browser) = self.browser_view.browser() && let Some(host) = browser.host() {
                 let answer = host.try_close_browser();
                 debug!("[Window] {} can close: {answer}", self.window_id.as_u32());

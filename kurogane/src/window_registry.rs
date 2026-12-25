@@ -254,6 +254,21 @@ impl WindowRegistry {
         })
     }
 
+    /// Returns the open browser and the name of application window `id`. None
+    /// for a popup's window.
+    pub fn closable(&self, id: WindowId) -> Option<(BrowserId, Option<String>)> {
+        let entry = self.windows.get(&id)?;
+        if entry.kind != WindowKind::Application {
+            return None;
+        }
+        let name = self
+            .names
+            .iter()
+            .find(|&(_, named)| *named == id)
+            .map(|(name, _)| name.clone());
+        Some((entry.browser_id?, name))
+    }
+
     /// Every registered window.
     pub fn all(&self) -> Vec<Window> {
         self.windows.values().map(|s| s.window.clone()).collect()

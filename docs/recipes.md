@@ -178,6 +178,32 @@ let options = WindowOptions::new().placement(WindowPlacement {
 });
 ```
 
+### Asking before a window closes
+
+`App::on_close_requested` decides whether a window closes. `CloseDecision::Keep` keeps it open and `Default` closes it unless its page asks to stay. `CloseRequest::is_quit` tells macOS's Quit and Ctrl+C from the close of one window.
+
+An application that runs on in the background keeps its window for a close and lets a quit through:
+
+```rust
+use kurogane::{App, CloseDecision};
+
+App::new("dist")
+    .on_close_requested(|request, _app| {
+        if request.is_quit() {
+            CloseDecision::Default
+        } else {
+            CloseDecision::Keep
+        }
+    })
+    .run_or_exit();
+```
+
+An application that asks its user first answers `Keep` and shows its question. It closes the window later with `BrowserHandle::close`, which does not ask the hook again.
+
+* A quit asks every window before anything closes. The first one kept stops it.
+* A second Ctrl+C ends the application without asking.
+* A close with `force`, `AppHandle::shutdown` and a page's own `window.close()` do not ask. Nor do popups and DevTools.
+
 ### Asking before a page goes
 
 A page with unsaved work cancels `beforeunload`. Chromium then asks the user in a dialog of its own. `App::on_before_unload` answers in its place. `UnloadDecision::Leave` lets the page go, `Stay` keeps the page and its window and `Default` leaves the question to Chromium. `BeforeUnload::is_reload` tells a reload from a close or a navigation.
