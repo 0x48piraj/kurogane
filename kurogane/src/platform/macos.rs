@@ -510,6 +510,14 @@ mod application {
                     app.request(Close::Everything { force: false });
                 }
             }
+
+            /// Hears that the user kept a page that asked to stay.
+            ///
+            /// Chromium sends it to its own application class. Cocoa has no
+            /// such method; without this one the application crashes. No end
+            /// waits on the page. There is nothing to cancel.
+            #[unsafe(method(cancelTerminate:))]
+            unsafe fn cancel_terminate(&self, _sender: Option<&AnyObject>) {}
         }
 
         unsafe impl CrAppControlProtocol for SimpleApplication {
