@@ -26,6 +26,7 @@ use tanso::*;
 
 use tracing::{debug, error};
 
+use crate::before_unload;
 use crate::browser_registry::{BrowserId, BrowserType};
 use crate::runtime::AppHandle;
 
@@ -301,6 +302,14 @@ wrap_command_handler! {
                 Verdict::Ask(command) => {
                     let browser_id = self.app.registry().browsers.find_id_by_browser(browser);
                     match decide(&self.app, command, browser_id) {
+                        CommandDecision::Default
+                            if command == ChromeCommand::Close
+                                && browser_id
+                                    .is_some_and(|id| before_unload::asks_user(&self.app, id)) =>
+                        {
+                            debug!("[Commands] {command:?} ({command_id}): the page is asking");
+                            1
+                        }
                         // Chromium would close the page without asking the
                         // window
                         CommandDecision::Default

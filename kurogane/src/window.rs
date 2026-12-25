@@ -9,6 +9,7 @@ use std::collections::VecDeque;
 use std::time::Duration;
 
 use tracing::{debug, warn};
+use crate::before_unload;
 use crate::browser_registry::{BrowserId, BrowserType, Rendering};
 use crate::cef_string::owned_by_cef;
 use crate::client::{KuroganeClient, Surface};
@@ -714,6 +715,11 @@ wrap_window_delegate! {
         // browser as cefsimple's CanClose does; the page's unload handlers can
         // then run
         fn can_close(&self, _window: &mut Window) -> ::std::os::raw::c_int {
+            let shown = self.app.registry().windows.browser_for_window(self.window_id);
+            if shown.is_some_and(|id| before_unload::asks_user(&self.app, id)) {
+                debug!("[Window] {} can close: its page is asking", self.window_id.as_u32());
+                return 0;
+            }
             if close_request::keeps(&self.app, self.window_id, false) {
                 return 0;
             }

@@ -6,6 +6,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use crate::acl::Origin;
+use crate::before_unload;
 use crate::cef_app::KuroganeApp;
 use crate::client::{KuroganeClient, Surface};
 use crate::close_request;
@@ -386,18 +387,22 @@ fn close_windows(windows: Vec<Window>) {
 /// A forced close of every open browser begins application shutdown like
 /// [`AppHandle::shutdown`]. See [`close_all`].
 fn close_browsers(app: &AppHandle, force: bool) {
-    let browsers: Vec<Browser> = {
+    let browsers: Vec<(BrowserId, Browser)> = {
         let reg = app.registry();
         reg.browsers
             .iter()
-            .map(|(_, s)| s.browser.clone())
+            .map(|(id, s)| (*id, s.browser.clone()))
             .collect()
     };
     if force && !browsers.is_empty() {
         app.services.ending.store(true, Ordering::Release);
     }
 
-    for browser in browsers {
+    for (id, browser) in browsers {
+        if !force && before_unload::asks_user(app, id) {
+            debug!("browser cef_id={} is asking its user", browser.identifier());
+            continue;
+        }
         if let Some(host) = browser.host() {
             debug!("closing browser cef_id={}", browser.identifier());
             host.close_browser(force as i32);
@@ -417,6 +422,8 @@ pub(crate) enum Close {
     Browsers { force: bool },
     /// Every Views window. Each asks its browser to close first.
     Windows,
+    /// One browser. Its page may cancel the close.
+    Browser(BrowserId),
 }
 
 wrap_task! {
@@ -451,6 +458,17 @@ fn close(app: &AppHandle, what: Close) {
             // CanClose
             let windows = app.registry().windows.all();
             close_windows(windows);
+        }
+        Close::Browser(id) => {
+            if before_unload::asks_user(app, id) {
+                debug!("browser {} is asking its user", id.as_u32());
+                return;
+            }
+            // The guard ends with the statement because CEF may close at once
+            let browser = app.registry().browsers.get(id).map(|s| s.browser.clone());
+            if let Some(host) = browser.and_then(|browser| browser.host()) {
+                host.close_browser(0);
+            }
         }
     }
 }
@@ -1052,11 +1070,13 @@ impl BrowserHandle {
                 b.identifier(),
                 b.is_loading()
             );
-            if force {
-                self.app.registry().browsers.force_closed(self.id);
+            if !force {
+                self.app.request(Close::Browser(self.id));
+                return;
             }
+            self.app.registry().browsers.force_closed(self.id);
             if let Some(h) = b.host() {
-                h.close_browser(force as i32);
+                h.close_browser(1);
             }
         }
     }

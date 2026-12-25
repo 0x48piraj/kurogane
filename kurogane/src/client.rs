@@ -1416,13 +1416,12 @@ wrap_jsdialog_handler! {
             callback: &mut JsdialogCallback,
         ) -> ::std::os::raw::c_int {
             // The guard ends with the block, before the hook runs
-            let (id, forced, offscreen) = {
+            let (known, id, forced, offscreen) = {
                 let reg = self.app.registry();
-                let state = reg
-                    .browsers
-                    .find_id_by_browser(browser)
-                    .and_then(|id| reg.browsers.get(id));
+                let known = reg.browsers.find_id_by_browser(browser);
+                let state = known.and_then(|id| reg.browsers.get(id));
                 (
+                    known,
                     application_browser(&reg, browser).map(|(id, _)| id),
                     state.is_some_and(|state| state.force_closed),
                     state.is_some_and(|state| state.metadata.rendering == Rendering::Offscreen),
@@ -1439,7 +1438,13 @@ wrap_jsdialog_handler! {
                 // On macOS CEF would prompt for a browser with no window and
                 // never finish its close
                 UnloadDecision::Default if offscreen => true,
-                UnloadDecision::Default => return 0,
+                UnloadDecision::Default => {
+                    debug!("[Close] beforeunload cef_id={} asks the user", browser.identifier());
+                    if let Some(id) = known {
+                        self.app.registry().browsers.asks_user(id, true);
+                    }
+                    return 0;
+                }
             };
             debug!("[Close] beforeunload answered cef_id={} leaves={leaves}", browser.identifier());
             callback.cont(leaves.into(), None);

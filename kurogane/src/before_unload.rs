@@ -7,6 +7,7 @@
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
+use tanso::{ImplBrowser, ImplBrowserHost};
 use tracing::{debug, error};
 
 use crate::browser_registry::BrowserId;
@@ -70,4 +71,31 @@ pub(crate) fn decide(app: &AppHandle, request: &BeforeUnload) -> UnloadDecision 
         request.browser.as_u32()
     );
     decision
+}
+
+/// Returns whether Chromium's `beforeunload` prompt is open over browser
+/// `id`. A close without `force` leaves such a browser alone; CEF would take
+/// it for the user's answer and close the page. UI thread only.
+///
+/// CEF does not say when its prompt goes. It counts a page under any dialog
+/// as ready to close and a page that stayed as not.
+pub(crate) fn asks_user(app: &AppHandle, id: BrowserId) -> bool {
+    // The guard ends with the block, before CEF is asked
+    let asked = {
+        let reg = app.registry();
+        reg.browsers
+            .get(id)
+            .filter(|state| state.asks_user)
+            .map(|state| state.browser.clone())
+    };
+    let Some(browser) = asked else {
+        return false;
+    };
+    let asks = browser
+        .host()
+        .is_some_and(|host| host.is_ready_to_be_closed() != 0);
+    if !asks {
+        app.registry().browsers.asks_user(id, false);
+    }
+    asks
 }

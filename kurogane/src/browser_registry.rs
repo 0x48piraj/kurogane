@@ -108,6 +108,9 @@ pub(crate) struct BrowserEntry {
     pub opaque_documents: Vec<FrameId>,
     /// Whether the application closed this browser with `force`.
     pub force_closed: bool,
+    /// Whether Chromium asked the user about this browser's `beforeunload`
+    /// and may still be asking ([`crate::before_unload::asks_user`]).
+    pub asks_user: bool,
 }
 
 impl BrowserEntry {
@@ -193,6 +196,14 @@ impl BrowserRegistry {
         }
     }
 
+    /// Notes whether Chromium's `beforeunload` prompt is open over browser
+    /// `id`.
+    pub fn asks_user(&mut self, id: BrowserId, asks: bool) {
+        if let Some(state) = self.browsers.get_mut(&id) {
+            state.asks_user = asks;
+        }
+    }
+
     /// Sets the type of a registered browser and the browser that opened it.
     pub fn classify(
         &mut self,
@@ -236,6 +247,7 @@ impl BrowserRegistry {
             context_menu: None,
             opaque_documents: Vec::new(),
             force_closed: false,
+            asks_user: false,
         };
         debug!(
             "[BrowserRegistry] registered browser {} (type={:?})",
